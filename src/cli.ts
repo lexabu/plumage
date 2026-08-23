@@ -2,7 +2,7 @@
 /** Plumage command line entry point. */
 
 import { parseArgs } from 'node:util';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 
 import { loadConfig, type Config } from './config/config.ts';
@@ -13,7 +13,8 @@ import { EbirdClient } from './ebird/client.ts';
 import { TaxonomyCache } from './ebird/taxonomy.ts';
 import { ChecklistStore } from './ebird/store.ts';
 import { importChecklist } from './ebird/import.ts';
-import { prepareDay } from './identify/prepare.ts';
+import { prepareDay, type DayManifest } from './identify/prepare.ts';
+import { applyIdentifications, type Identification } from './identify/apply.ts';
 
 const USAGE = `plumage — identify birds in Apple Photos and keep a sighting database
 
@@ -22,6 +23,7 @@ Usage
   plumage ebird import <id|url>    Import an eBird checklist to ground identifications
   plumage ebird list               Show imported checklists
   plumage prepare --date <date>    Group a day into encounters and render frames
+  plumage apply --date <date>      Write reviewed identifications back to Photos
   plumage status                   Show species, photo, and location counts
   plumage albums                   List album titles in the library
   plumage doctor                   Check library access and configured credentials
@@ -230,6 +232,73 @@ function prepareCommand(config: Config, argv: string[]): void {
   }
 }
 
+function applyCommand(config: Config, argv: string[]): void {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      date: { type: 'string' },
+      ids: { type: 'string' },
+      manifest: { type: 'string' },
+      'dry-run': { type: 'boolean', default: false },
+    },
+    allowPositionals: false,
+  });
+
+  const date = values.date;
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    throw new Error('Pass --date YYYY-MM-DD');
+  }
+
+  const manifestPath =
+    values.manifest ?? join(config.configDir, 'work', `${date}-manifest.json`);
+  const idsPath =
+    values.ids ?? join(config.configDir, 'work', `${date}-identifications.json`);
+
+  if (!existsSync(manifestPath)) {
+    throw new Error(`No manifest at ${manifestPath}. Run: plumage prepare --date ${date}`);
+  }
+  if (!existsSync(idsPath)) {
+    throw new Error(`No identifications at ${idsPath}`);
+  }
+
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as DayManifest;
+  const file = JSON.parse(readFileSync(idsPath, 'utf8')) as {
+    identifications: Identification[];
+  };
+
+  const database = loadDatabase(config.databasePath);
+  const report = applyIdentifications(manifest, file.identifications, database, {
+    dryRun: values['dry-run'],
+  });
+
+  console.log(`${date}  ${manifest.locationName ?? 'location unknown'}`);
+  console.log(`  clusters applied  ${report.clustersApplied}`);
+  console.log(`  photos written    ${report.photosWritten}`);
+  if (report.unidentified.length > 0) {
+    console.log(`  unidentified      clusters ${report.unidentified.join(', ')} (left untouched)`);
+  }
+  if (report.offChecklist.length > 0) {
+    console.log('  off checklist:');
+    for (const entry of report.offChecklist) console.log(`    ${entry}`);
+  }
+  if (report.failures.length > 0) {
+    console.log(`  failures          ${report.failures.length}`);
+    for (const failure of report.failures.slice(0, 10)) {
+      console.log(`    ${failure.uuid}: ${failure.message}`);
+    }
+  }
+
+  if (values['dry-run']) {
+    console.log('');
+    console.log('Dry run — nothing written to Photos or the database.');
+    return;
+  }
+
+  saveDatabase(config.databasePath, database);
+  console.log('');
+  console.log(`Updated ${config.databasePath}`);
+}
+
 function statusCommand(config: Config): void {
   if (!existsSync(config.databasePath)) {
     console.log(`No database at ${config.databasePath}`);
@@ -333,6 +402,9 @@ async function main(): Promise<void> {
       break;
     case 'prepare':
       prepareCommand(config, rest);
+      break;
+    case 'apply':
+      applyCommand(config, rest);
       break;
     case 'status':
       statusCommand(config);
