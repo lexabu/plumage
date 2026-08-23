@@ -164,6 +164,30 @@ export class PhotosLibrary {
   }
 
   /**
+   * Assets captured on a local calendar date, optionally restricted to
+   * filename prefixes so a single camera's output can be selected.
+   */
+  onDate(localDate: string, filenamePrefixes?: string[]): PhotoAsset[] {
+    const rows = this.#db
+      .prepare(
+        `${this.#assetSelect()}
+         WHERE date(A.ZDATECREATED + ${APPLE_EPOCH_OFFSET}, 'unixepoch', 'localtime') = ?
+           AND A.ZTRASHEDSTATE = 0
+         ORDER BY A.ZDATECREATED`,
+      )
+      .all(localDate) as unknown as AssetRow[];
+
+    const assets = rows.map(toAsset);
+    if (!filenamePrefixes || filenamePrefixes.length === 0) return assets;
+
+    return assets.filter((a) =>
+      filenamePrefixes.some((p) =>
+        (a.originalFilename ?? '').toUpperCase().startsWith(p.toUpperCase()),
+      ),
+    );
+  }
+
+  /**
    * Locates the album join table, whose name embeds a schema-version-dependent
    * number (Z_33ASSETS, Z_28ASSETS, ...). Returns the table name plus its two
    * column names, since those carry the same number.

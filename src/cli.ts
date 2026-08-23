@@ -2,17 +2,26 @@
 /** Plumage command line entry point. */
 
 import { parseArgs } from 'node:util';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
 
 import { loadConfig, type Config } from './config/config.ts';
 import { PhotosLibrary } from './photos/library.ts';
 import { loadDatabase, saveDatabase, summarize, speciesCounts } from './db/database.ts';
 import { rebuildFromAssets } from './db/rebuild.ts';
+import { EbirdClient } from './ebird/client.ts';
+import { TaxonomyCache } from './ebird/taxonomy.ts';
+import { ChecklistStore } from './ebird/store.ts';
+import { importChecklist } from './ebird/import.ts';
+import { prepareDay } from './identify/prepare.ts';
 
 const USAGE = `plumage — identify birds in Apple Photos and keep a sighting database
 
 Usage
   plumage rebuild-db [--dry-run]   Rebuild the database from Photos descriptions
+  plumage ebird import <id|url>    Import an eBird checklist to ground identifications
+  plumage ebird list               Show imported checklists
+  plumage prepare --date <date>    Group a day into encounters and render frames
   plumage status                   Show species, photo, and location counts
   plumage albums                   List album titles in the library
   plumage doctor                   Check library access and configured credentials
@@ -79,6 +88,143 @@ function rebuildCommand(config: Config, argv: string[]): void {
     saveDatabase(config.databasePath, database);
     console.log('');
     console.log(`Wrote ${config.databasePath}`);
+  } finally {
+    library.close();
+  }
+}
+
+async function ebirdCommand(config: Config, argv: string[]): Promise<void> {
+  const [subcommand, ...rest] = argv;
+
+  if (subcommand !== 'import' && subcommand !== 'list') {
+    console.error('Usage: plumage ebird import <checklist-id-or-url>...');
+    console.error('       plumage ebird list');
+    process.exitCode = 1;
+    return;
+  }
+
+  const store = ChecklistStore.load(config.configDir);
+
+  if (subcommand === 'list') {
+    const checklists = store.all();
+    if (checklists.length === 0) {
+      console.log('No checklists imported yet.');
+      console.log('Import one with: plumage ebird import <checklist-id-or-url>');
+      return;
+    }
+    for (const checklist of checklists) {
+      console.log(
+        `${checklist.obsDt}  ${checklist.subId}  ` +
+          `${String(checklist.species.length).padStart(3)} species  ${checklist.locationName}`,
+      );
+    }
+    return;
+  }
+
+  if (rest.length === 0) {
+    console.error('Give at least one checklist id or URL.');
+    process.exitCode = 1;
+    return;
+  }
+
+  if (!config.ebirdApiKey) {
+    throw new Error(
+      'EBIRD_API_KEY is not set. Get a free key at https://ebird.org/api/keygen',
+    );
+  }
+
+  const client = new EbirdClient(config.ebirdApiKey);
+  const taxonomy = TaxonomyCache.load(config.configDir);
+  const database = loadDatabase(config.databasePath);
+
+  for (const input of rest) {
+    const { checklist, refreshed, unresolved } = await importChecklist(input, {
+      client,
+      taxonomy,
+      store,
+      database,
+    });
+
+    const window = checklist.durationHrs
+      ? `${checklist.obsDt} for ${checklist.durationHrs}h`
+      : checklist.obsDt;
+
+    console.log(`${refreshed ? 'Refreshed' : 'Imported'} ${checklist.subId}`);
+    console.log(`  location   ${checklist.locationName}`);
+    if (Number.isFinite(checklist.latitude)) {
+      console.log(`  gps        ${checklist.latitude}, ${checklist.longitude}`);
+    }
+    console.log(`  window     ${window}`);
+    console.log(`  species    ${checklist.species.length}`);
+    if (checklist.numObservers !== undefined) {
+      console.log(`  observers  ${checklist.numObservers}`);
+    }
+    if (unresolved.length > 0) {
+      console.log(`  unresolved ${unresolved.join(', ')}`);
+    }
+  }
+
+  taxonomy.save();
+  store.save();
+  saveDatabase(config.databasePath, database);
+  console.log('');
+  console.log(`Wrote ${store.path}`);
+}
+
+function prepareCommand(config: Config, argv: string[]): void {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      date: { type: 'string' },
+      prefix: { type: 'string', multiple: true },
+      gap: { type: 'string' },
+      samples: { type: 'string' },
+      out: { type: 'string' },
+    },
+    allowPositionals: false,
+  });
+
+  const date = values.date;
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    throw new Error('Pass --date YYYY-MM-DD');
+  }
+
+  const library = PhotosLibrary.open(config.photosDatabase);
+  try {
+    const manifest = prepareDay({
+      library,
+      store: ChecklistStore.load(config.configDir),
+      date,
+      originalsDir: config.originalsDir,
+      workDir: join(config.configDir, 'work'),
+      ...(values.prefix ? { filenamePrefixes: values.prefix } : {}),
+      ...(values.gap ? { gapSeconds: Number(values.gap) } : {}),
+      ...(values.samples ? { samplesPerCluster: Number(values.samples) } : {}),
+    });
+
+    const outputPath =
+      values.out ?? join(config.configDir, 'work', `${date}-manifest.json`);
+    mkdirSync(dirname(outputPath), { recursive: true });
+    writeFileSync(outputPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+
+    console.log(`${manifest.date}: ${manifest.photoCount} photos in ${manifest.clusterCount} encounters`);
+    if (manifest.locationName) {
+      console.log(`  location   ${manifest.locationName}`);
+    }
+    if (manifest.ungrounded) {
+      console.log('  checklist  none for this date — identification is ungrounded,');
+      console.log('             and the location must come from GPS or from you');
+    } else {
+      console.log(`  candidates ${manifest.candidates.length} species from your checklist(s)`);
+    }
+    if (manifest.missingOriginals.length > 0) {
+      console.log(
+        `  missing    ${manifest.missingOriginals.length} original(s) not downloaded locally`,
+      );
+    }
+    console.log(`  thumbnails ${manifest.thumbnailDir}`);
+    console.log('');
+    console.log(`Wrote ${outputPath}`);
   } finally {
     library.close();
   }
@@ -168,7 +314,7 @@ function doctorCommand(config: Config): void {
   );
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const [command, ...rest] = process.argv.slice(2);
 
   if (!command || command === 'help' || command === '--help' || command === '-h') {
@@ -181,6 +327,12 @@ function main(): void {
   switch (command) {
     case 'rebuild-db':
       rebuildCommand(config, rest);
+      break;
+    case 'ebird':
+      await ebirdCommand(config, rest);
+      break;
+    case 'prepare':
+      prepareCommand(config, rest);
       break;
     case 'status':
       statusCommand(config);
@@ -198,9 +350,7 @@ function main(): void {
   }
 }
 
-try {
-  main();
-} catch (error) {
+main().catch((error: unknown) => {
   console.error(`\n${(error as Error).message}`);
   process.exitCode = 1;
-}
+});
