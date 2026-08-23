@@ -182,6 +182,8 @@ function prepareCommand(config: Config, argv: string[]): void {
       gap: { type: 'string' },
       samples: { type: 'string' },
       out: { type: 'string' },
+      'export-missing': { type: 'boolean', default: false },
+      'undescribed-only': { type: 'boolean', default: false },
     },
     allowPositionals: false,
   });
@@ -202,6 +204,8 @@ function prepareCommand(config: Config, argv: string[]): void {
       ...(values.prefix ? { filenamePrefixes: values.prefix } : {}),
       ...(values.gap ? { gapSeconds: Number(values.gap) } : {}),
       ...(values.samples ? { samplesPerCluster: Number(values.samples) } : {}),
+      ...(values['export-missing'] ? { exportMissing: true } : {}),
+      ...(values['undescribed-only'] ? { undescribedOnly: true } : {}),
     });
 
     const outputPath =
@@ -313,7 +317,9 @@ function statusCommand(config: Config): void {
   console.log(`Updated   ${database.updatedAt}`);
   console.log('');
   console.log(`  photos     ${summary.photos}`);
-  console.log(`  species    ${summary.species}`);
+  console.log(
+    `  species    ${summary.species}  (${summary.speciesKnown} known incl. checklist-only)`,
+  );
   console.log(
     `  locations  ${summary.locations}  (${summary.locationsWithGps} with GPS)`,
   );

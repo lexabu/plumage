@@ -37,8 +37,11 @@ const STATIC_RULES: { name: string; pattern: RegExp }[] = [
     name: 'home directory path',
     pattern: new RegExp(`/Users/(?!(?:${PLACEHOLDER_USERS})/)[a-z0-9._-]+/`, 'i'),
   },
-  { name: 'eBird submission id', pattern: /\bS\d{8,}\b/ },
-  { name: 'eBird location id', pattern: /\bL\d{5,}\b/ },
+  // All-zero ids are the documentation placeholder. Any other digits are
+  // treated as a real id, because a real one names where its owner was on a
+  // given date.
+  { name: 'eBird submission id', pattern: /\bS(?!0+\b)\d{8,}\b/ },
+  { name: 'eBird location id', pattern: /\bL(?!0+\b)\d{5,}\b/ },
   { name: 'Anthropic API key', pattern: /sk-ant-[A-Za-z0-9_-]{10,}/ },
   { name: 'GitHub token', pattern: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/ },
   { name: 'bare coordinate pair', pattern: /-?\d{1,3}\.\d{4,},\s*-?\d{1,3}\.\d{4,}/ },

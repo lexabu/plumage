@@ -17,6 +17,13 @@ import type { Confidence, Database, PhotoRecord, Sex } from '../db/types.ts';
 /** One reviewed identification, keyed to a cluster in the manifest. */
 export interface Identification {
   cluster: number;
+  /**
+   * Specific frames this identification covers, when the cluster holds more
+   * than one species. Clustering is on capture time alone, so a burst can drift
+   * onto a second bird; listing uuids splits the cluster instead of applying
+   * one name to all of it. Omit to cover every frame in the cluster.
+   */
+  uuids?: string[];
   /** Null when the bird could not be identified; the cluster is then skipped. */
   commonName: string | null;
   scientificName: string | null;
@@ -131,8 +138,17 @@ export function applyIdentifications(
       conservationStatus: identification.conservationStatus ?? null,
     });
 
-    // The identification names the cluster, so it applies to every frame in it.
-    for (const uuid of cluster.allUuids) {
+    // The identification covers the whole cluster unless it names frames.
+    const targets = identification.uuids ?? cluster.allUuids;
+    const unknown = targets.filter((u) => !cluster.allUuids.includes(u));
+    if (unknown.length > 0) {
+      throw new Error(
+        `Identification for cluster ${identification.cluster} names ` +
+          `${unknown.length} uuid(s) that are not in it: ${unknown.join(', ')}`,
+      );
+    }
+
+    for (const uuid of targets) {
       const sample = cluster.samples.find((s) => s.uuid === uuid);
 
       writes.push({

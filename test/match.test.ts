@@ -107,11 +107,11 @@ test('parses local timestamps in both photo and eBird formats', () => {
 });
 
 test('accepts a checklist id or a full URL', () => {
-  assert.equal(normalizeSubId('S386244105'), 'S386244105');
+  assert.equal(normalizeSubId('S000000000'), 'S000000000');
   assert.equal(
-    normalizeSubId('https://ebird.org/checklist/S386244105'),
-    'S386244105',
+    normalizeSubId('https://ebird.org/checklist/S000000000'),
+    'S000000000',
   );
-  assert.equal(normalizeSubId('  S386244105  '), 'S386244105');
+  assert.equal(normalizeSubId('  S000000000  '), 'S000000000');
   assert.throws(() => normalizeSubId('not-a-checklist'));
 });

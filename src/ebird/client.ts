@@ -113,7 +113,7 @@ export class EbirdClient {
     return (await response.json()) as T;
   }
 
-  /** Full detail for one checklist, by submission id (e.g. "S386244105"). */
+  /** Full detail for one checklist, by submission id (e.g. "S000000000"). */
   async checklist(subId: string): Promise<Checklist> {
     const normalized = normalizeSubId(subId);
     return this.#get<Checklist>(`/product/checklist/view/${normalized}`);
@@ -180,7 +180,7 @@ export function normalizeSubId(input: string): string {
   if (!match) {
     throw new Error(
       `"${input}" is not an eBird checklist id or URL. ` +
-        'Expected something like S386244105 or https://ebird.org/checklist/S386244105',
+        'Expected something like S000000000 or https://ebird.org/checklist/S000000000',
     );
   }
   return match[1]!;

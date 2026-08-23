@@ -1,0 +1,151 @@
+# Plumage
+
+Identify the birds in your Apple Photos library, write species and location
+metadata back into each photo, and keep a sighting database — grounded in your
+own eBird checklists.
+
+Your camera knows when a photo was taken. Your eBird checklist knows what you
+saw that morning and exactly where you stood. Plumage joins the two, so a
+photo from a bird walk is identified against the 59 species you actually
+recorded rather than against every bird in North America.
+
+macOS only — it reads the Photos library directly.
+
+## What it does
+
+- **Identifies** birds in your photos, using the day's eBird checklist as a
+  prior when one exists.
+- **Writes back** to Photos: a species description on each photo, plus GPS
+  coordinates. Most cameras have no GPS receiver; the checklist hotspot
+  supplies real coordinates so the photos become searchable by place.
+- **Keeps a sighting database** of species, locations, and encounters.
+- **Rebuilds that database from Photos** if you ever lose it. The descriptions
+  in your library are the durable record.
+
+## Install
+
+Requires Node 20+ and macOS.
+
+```bash
+git clone https://github.com/lexabu/plumage.git
+cd plumage
+npm install
+cp .env.example .env    # optional — every value has a sensible default
+```
+
+Grant your terminal **Full Disk Access** (System Settings → Privacy & Security)
+so it can read the Photos library, then check everything is wired up:
+
+```bash
+npm run plumage -- doctor
+```
+
+## Use
+
+```bash
+# Rebuild the sighting database from descriptions already in your library
+npm run plumage -- rebuild-db
+
+# Import a bird walk's checklist (bare id or full URL both work)
+npm run plumage -- ebird import https://ebird.org/checklist/S000000000
+
+# Group a day into encounters and render frames to look at
+npm run plumage -- prepare --date 2026-08-23 --prefix DSC
+
+# Write reviewed identifications back to Photos
+npm run plumage -- apply --date 2026-08-23
+
+# Where things stand
+npm run plumage -- status
+```
+
+`prepare` writes a manifest and a set of downscaled frames. `apply` reads that
+manifest plus an identifications file and writes descriptions and GPS to
+Photos. Identification sits between the two, so you can review before anything
+touches your library — `apply --dry-run` shows exactly what would be written.
+
+Useful flags on `prepare`:
+
+| Flag | Effect |
+|---|---|
+| `--prefix DSC` | Only photos whose original filename starts with this. Repeatable. |
+| `--samples N` | Frames to render per encounter. Default 3 (first, middle, last). |
+| `--gap N` | Seconds between frames that starts a new encounter. Default 60. |
+| `--export-missing` | Pull iCloud-only originals down through Photos. |
+| `--undescribed-only` | Skip photos that already have a description. |
+
+## How identification works
+
+Photos are grouped into **encounters** by capture time — a burst of forty
+frames of one bird is one identification, not forty. That is also the unit a
+sighting id names.
+
+Clustering is on time alone and does not assume one species per encounter: the
+camera swings between subjects and ponds hold mixed flocks. Sample several
+frames before applying a name to a whole group, and split a mixed encounter by
+listing specific `uuids` on an identification.
+
+A checklist supplies a **candidate species list**, a location, and official
+four-letter banding codes. It is a prior, never ground truth — a checklist
+records what you *logged*, not what is in the frame, and birds get
+photographed without being entered. An identification outside the candidate
+list is flagged for review rather than overridden.
+
+**eBird is optional.** Checklists only exist for sanctioned walks, which are a
+minority of birding days. Without one, location comes from the location
+registry, from GPS triangulation against phone photos taken the same day, or
+from you — and is remembered either way.
+
+## Your data stays yours
+
+The repository holds code and docs. Everything identifying lives in
+`~/.config/plumage/` or your environment:
+
+| | |
+|---|---|
+| `database.json` | your sightings |
+| `checklists.json` | imported checklists — submission ids reveal where you were |
+| `locations.json` | your birding locations |
+| `ebird-taxonomy.json` | cached taxonomy |
+| `work/` | manifests and rendered frames |
+
+`npm run privacy-check` scans tracked files for anything identifying. It
+derives the terms it searches for from that local data rather than hardcoding
+them, so the checker cannot itself become the leak. It runs in CI.
+
+## Configuration
+
+All optional. See `.env.example`.
+
+| Variable | Default |
+|---|---|
+| `PLUMAGE_CONFIG_DIR` | `~/.config/plumage` |
+| `PLUMAGE_DB_PATH` | `<config dir>/database.json` |
+| `PLUMAGE_PHOTOS_LIBRARY` | `~/Pictures/Photos Library.photoslibrary` |
+| `PLUMAGE_ALBUM` | none |
+| `EBIRD_API_KEY` | none — checklist grounding is additive |
+| `EBIRD_DISPLAY_NAME` | none |
+| `ANTHROPIC_API_KEY` | none |
+
+A free eBird key takes a minute: <https://ebird.org/api/keygen>
+
+## Notes from the field
+
+Things that cost real time to discover:
+
+- **AppleScript's `return` emits CR, not LF.** Descriptions written that way
+  are CR-separated. Splitting on `\n` alone collapses one into a single line
+  and silently discards the location and notes.
+- **Photo filenames are not unique.** Cameras reuse frame numbers when the
+  counter rolls over, so the same filename can name two different birds years
+  apart. Every write targets the Photos asset UUID.
+- **Camera clock corrections must be applied before checklist matching.** A
+  camera with a wrong clock matches nothing, and the miss looks exactly like a
+  day with no checklist.
+- **Both sides of a time match are local wall-clock.** Photo EXIF is local to
+  the camera; eBird's `obsDt` is local to the hotspot. Converting either to UTC
+  shifts them relative to each other.
+
+## License
+
+MIT

@@ -98,7 +98,13 @@ export function upsertSpecies(
 
 export interface Summary {
   photos: number;
+  /** Species you have photographed. */
   species: number;
+  /**
+   * Species known to the database, including those imported from checklists but
+   * never photographed. Always at least `species`.
+   */
+  speciesKnown: number;
   locations: number;
   sightings: number;
   locationsWithGps: number;
@@ -112,9 +118,15 @@ export function summarize(db: Database): Summary {
     db.photos.map((p) => p.sightingId).filter((s): s is string => s !== null),
   );
 
+  // Importing a checklist registers every taxon on it, most of which were never
+  // photographed. The headline count is what you have photos of; the full
+  // registry is reported separately rather than inflating it.
+  const photographed = new Set(db.photos.map((p) => p.commonName));
+
   return {
     photos: db.photos.length,
-    species: db.species.length,
+    species: photographed.size,
+    speciesKnown: db.species.length,
     locations: db.locations.length,
     sightings: sightings.size,
     locationsWithGps: db.locations.filter((l) => l.latitude !== undefined).length,

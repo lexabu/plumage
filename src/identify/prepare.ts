@@ -79,6 +79,10 @@ export interface PrepareOptions {
   filenamePrefixes?: string[];
   gapSeconds?: number;
   samplesPerCluster?: number;
+  /** Pull iCloud-only originals down through Photos rather than skipping them. */
+  exportMissing?: boolean;
+  /** Restrict to photos with no description yet, leaving reviewed work alone. */
+  undescribedOnly?: boolean;
 }
 
 function candidatesFrom(checklists: StoredChecklist[]): CandidateSpecies[] {
@@ -111,7 +115,10 @@ export function prepareDay(options: PrepareOptions): DayManifest {
     samplesPerCluster = 3,
   } = options;
 
-  const assets = library.onDate(date, filenamePrefixes);
+  let assets = library.onDate(date, filenamePrefixes);
+  if (options.undescribedOnly) {
+    assets = assets.filter((a) => !a.description || a.description.trim() === '');
+  }
   const clusters = clusterByTime(assets, gapSeconds);
 
   const dayChecklists = store.onDate(date);
@@ -135,6 +142,7 @@ export function prepareDay(options: PrepareOptions): DayManifest {
     const { thumbnails, missing } = renderThumbnails(samples, {
       originalsDir,
       outputDir: thumbnailDir,
+      ...(options.exportMissing ? { exportMissing: true } : {}),
     });
     for (const asset of missing) {
       missingOriginals.push(asset.originalFilename ?? asset.uuid);
