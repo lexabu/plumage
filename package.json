@@ -1,0 +1,30 @@
+{
+  "name": "plumage",
+  "version": "0.1.0",
+  "description": "Identify birds in your Apple Photos library, write species and location metadata back to each photo, and ground identifications in your own eBird checklists.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "plumage": "./dist/cli.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc",
+    "plumage": "node src/cli.ts",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "privacy-check": "node scripts/privacy-check.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.71.0",
+    "commander": "^14.0.1",
+    "sharp": "^0.34.4",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "@types/node": "^24.7.2",
+    "typescript": "^5.9.3"
+  }
+}

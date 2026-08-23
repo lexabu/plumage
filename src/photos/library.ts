@@ -1,0 +1,266 @@
+/**
+ * Read-only access to the Apple Photos SQLite database.
+ *
+ * The live database is held open by Photos with a write-ahead log, so it is
+ * never queried in place. Every read works against a snapshot copied to a temp
+ * directory along with its `-wal` and `-shm` sidecars; omitting the sidecars
+ * yields a stale database missing recent edits.
+ *
+ * Apple's Core Data schema uses generated table and column names that shift
+ * between Photos versions, so structural details (the album join table, the
+ * description relationship) are discovered at runtime rather than hardcoded.
+ */
+
+import { DatabaseSync } from 'node:sqlite';
+import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+/** Core Data stores timestamps as seconds since 2001-01-01 UTC. */
+const APPLE_EPOCH_OFFSET = 978_307_200;
+
+export interface PhotoAsset {
+  /** Apple Photos asset UUID — the stable primary key. */
+  uuid: string;
+  /** Filename inside the originals directory. */
+  filename: string;
+  /** Subdirectory inside the originals directory. */
+  directory: string | null;
+  /** Filename as written by the camera, e.g. "DSC02482.JPG". Collides on rollover. */
+  originalFilename: string | null;
+  /** Local capture time as ISO 8601 without zone conversion. */
+  takenAt: string;
+  latitude: number | null;
+  longitude: number | null;
+  /** Description field contents, or null when unset. */
+  description: string | null;
+  favorite: boolean;
+}
+
+interface AssetRow {
+  uuid: string;
+  filename: string;
+  directory: string | null;
+  original_filename: string | null;
+  taken_at: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  description: string | null;
+  favorite: number | null;
+}
+
+/** Photos writes 180/-180 as a sentinel for "no location". */
+function validCoordinate(lat: number | null, lon: number | null): boolean {
+  if (lat === null || lon === null) return false;
+  if (lat === 0 && lon === 0) return false;
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return false;
+  return true;
+}
+
+function toAsset(row: AssetRow): PhotoAsset {
+  const hasGps = validCoordinate(row.latitude, row.longitude);
+  return {
+    uuid: row.uuid,
+    filename: row.filename,
+    directory: row.directory,
+    originalFilename: row.original_filename,
+    takenAt: row.taken_at ?? '',
+    latitude: hasGps ? row.latitude : null,
+    longitude: hasGps ? row.longitude : null,
+    description: row.description,
+    favorite: row.favorite === 1,
+  };
+}
+
+export class PhotosLibrary {
+  #db: DatabaseSync;
+  #tempDir: string;
+
+  private constructor(db: DatabaseSync, tempDir: string) {
+    this.#db = db;
+    this.#tempDir = tempDir;
+  }
+
+  /**
+   * Snapshots the library database and opens the copy read-only.
+   *
+   * Requires Full Disk Access for the running terminal — without it the copy
+   * fails with EPERM, which is surfaced as an actionable message rather than a
+   * raw errno.
+   */
+  static open(photosDatabase: string): PhotosLibrary {
+    if (!existsSync(photosDatabase)) {
+      throw new Error(
+        `Photos database not found at ${photosDatabase}\n` +
+          'Set PLUMAGE_PHOTOS_LIBRARY to your .photoslibrary bundle.',
+      );
+    }
+
+    const tempDir = mkdtempSync(join(tmpdir(), 'plumage-'));
+    const snapshot = join(tempDir, 'Photos.sqlite');
+
+    try {
+      copyFileSync(photosDatabase, snapshot);
+      // Sidecars carry recent changes; a snapshot without them reads stale.
+      for (const suffix of ['-wal', '-shm']) {
+        const sidecar = `${photosDatabase}${suffix}`;
+        if (existsSync(sidecar)) copyFileSync(sidecar, `${snapshot}${suffix}`);
+      }
+    } catch (error) {
+      rmSync(tempDir, { recursive: true, force: true });
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'EPERM' || code === 'EACCES') {
+        throw new Error(
+          'Cannot read the Photos library (permission denied).\n' +
+            'Grant Full Disk Access to your terminal in System Settings > ' +
+            'Privacy & Security > Full Disk Access, then try again.',
+        );
+      }
+      throw error;
+    }
+
+    return new PhotosLibrary(new DatabaseSync(snapshot, { readOnly: true }), tempDir);
+  }
+
+  close(): void {
+    this.#db.close();
+    rmSync(this.#tempDir, { recursive: true, force: true });
+  }
+
+  /**
+   * The base SELECT shared by every asset query.
+   *
+   * `ZASSETDESCRIPTION` hangs off `ZADDITIONALASSETATTRIBUTES`, not off
+   * `ZASSET` directly, so the description requires a two-hop join.
+   */
+  #assetSelect(): string {
+    return `
+      SELECT
+        A.ZUUID                        AS uuid,
+        A.ZFILENAME                    AS filename,
+        A.ZDIRECTORY                   AS directory,
+        AA.ZORIGINALFILENAME           AS original_filename,
+        datetime(A.ZDATECREATED + ${APPLE_EPOCH_OFFSET}, 'unixepoch', 'localtime') AS taken_at,
+        A.ZLATITUDE                    AS latitude,
+        A.ZLONGITUDE                   AS longitude,
+        D.ZLONGDESCRIPTION             AS description,
+        A.ZFAVORITE                    AS favorite
+      FROM ZASSET A
+      LEFT JOIN ZADDITIONALASSETATTRIBUTES AA ON AA.ZASSET = A.Z_PK
+      LEFT JOIN ZASSETDESCRIPTION D ON D.ZASSETATTRIBUTES = AA.Z_PK
+    `;
+  }
+
+  /** Every asset carrying a non-empty description. The rebuild source. */
+  described(): PhotoAsset[] {
+    const rows = this.#db
+      .prepare(
+        `${this.#assetSelect()}
+         WHERE D.ZLONGDESCRIPTION IS NOT NULL AND trim(D.ZLONGDESCRIPTION) != ''
+         ORDER BY A.ZDATECREATED`,
+      )
+      .all() as unknown as AssetRow[];
+    return rows.map(toAsset);
+  }
+
+  /**
+   * Locates the album join table, whose name embeds a schema-version-dependent
+   * number (Z_33ASSETS, Z_28ASSETS, ...). Returns the table name plus its two
+   * column names, since those carry the same number.
+   */
+  #albumJoin(): { table: string; albumCol: string; assetCol: string } | null {
+    const tables = this.#db
+      .prepare(
+        `SELECT name FROM sqlite_master
+         WHERE type='table' AND name LIKE 'Z\\_%ASSETS' ESCAPE '\\'`,
+      )
+      .all() as unknown as { name: string }[];
+
+    for (const { name } of tables) {
+      const columns = this.#db
+        .prepare(`PRAGMA table_info('${name}')`)
+        .all() as unknown as { name: string }[];
+      const albumCol = columns.find((c) => /ALBUMS$/.test(c.name))?.name;
+      const assetCol = columns.find((c) => /ASSETS$/.test(c.name))?.name;
+      if (albumCol && assetCol) return { table: name, albumCol, assetCol };
+    }
+    return null;
+  }
+
+  /**
+   * Assets in a named album.
+   *
+   * Smart albums compute their contents at display time and have no join-table
+   * rows, so they cannot be read this way; the caller is told to filter
+   * explicitly instead of silently receiving an empty list.
+   */
+  album(title: string): PhotoAsset[] {
+    const album = this.#db
+      .prepare('SELECT Z_PK, ZKIND FROM ZGENERICALBUM WHERE ZTITLE = ?')
+      .get(title) as unknown as { Z_PK: number; ZKIND: number } | undefined;
+
+    if (!album) {
+      const available = this.albumTitles().slice(0, 20).join(', ');
+      throw new Error(`No album titled "${title}". Available: ${available}`);
+    }
+
+    const join = this.#albumJoin();
+    if (!join) throw new Error('Could not locate the album join table.');
+
+    const rows = this.#db
+      .prepare(
+        `${this.#assetSelect()}
+         JOIN ${join.table} J ON J.${join.assetCol} = A.Z_PK
+         WHERE J.${join.albumCol} = ?
+         ORDER BY A.ZDATECREATED`,
+      )
+      .all(album.Z_PK) as unknown as AssetRow[];
+
+    if (rows.length === 0) {
+      throw new Error(
+        `Album "${title}" returned no assets. Smart albums are computed at ` +
+          'display time and cannot be read from the database; scan the full ' +
+          'library with a filter instead.',
+      );
+    }
+
+    return rows.map(toAsset);
+  }
+
+  albumTitles(): string[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT ZTITLE FROM ZGENERICALBUM
+         WHERE ZTITLE IS NOT NULL AND ZTRASHEDSTATE = 0 ORDER BY ZTITLE`,
+      )
+      .all() as unknown as { ZTITLE: string }[];
+    return rows.map((r) => r.ZTITLE);
+  }
+
+  /**
+   * Assets carrying GPS within a local-date window, excluding a set of
+   * filename prefixes. Used to triangulate where a GPS-less camera was, from
+   * phone photos taken the same day.
+   */
+  gpsNear(localDate: string, excludePrefixes: string[]): PhotoAsset[] {
+    const rows = this.#db
+      .prepare(
+        `${this.#assetSelect()}
+         WHERE A.ZLATITUDE IS NOT NULL
+           AND A.ZLATITUDE BETWEEN -90 AND 90
+           AND NOT (A.ZLATITUDE = 0 AND A.ZLONGITUDE = 0)
+           AND date(A.ZDATECREATED + ${APPLE_EPOCH_OFFSET}, 'unixepoch', 'localtime') = ?
+         ORDER BY A.ZDATECREATED`,
+      )
+      .all(localDate) as unknown as AssetRow[];
+
+    return rows
+      .map(toAsset)
+      .filter(
+        (a) =>
+          !excludePrefixes.some((p) =>
+            (a.originalFilename ?? '').toUpperCase().startsWith(p.toUpperCase()),
+          ),
+      );
+  }
+}

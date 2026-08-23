@@ -1,0 +1,21 @@
+# Dependencies / build
+node_modules/
+dist/
+
+# Local configuration and personal data — never commit
+.env
+.env.*
+!.env.example
+config/*.json
+!config/*.example.json
+*.local.json
+
+# Sighting databases, exports, working files
+data/
+out/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# OS
+.DS_Store
