@@ -24,6 +24,7 @@ Usage
   plumage ebird list               Show imported checklists
   plumage prepare --date <date>    Group a day into encounters and render frames
   plumage apply --date <date>      Write reviewed identifications back to Photos
+                                   (--location/--lat/--lon for ungrounded days)
   plumage survey [--favorite]      List dates still needing identification
   plumage status                   Show species, photo, and location counts
   plumage albums                   List album titles in the library
@@ -248,6 +249,10 @@ function applyCommand(config: Config, argv: string[]): void {
       date: { type: 'string' },
       ids: { type: 'string' },
       manifest: { type: 'string' },
+      location: { type: 'string' },
+      'no-location': { type: 'boolean', default: false },
+      lat: { type: 'string' },
+      lon: { type: 'string' },
       'dry-run': { type: 'boolean', default: false },
     },
     allowPositionals: false,
@@ -274,6 +279,31 @@ function applyCommand(config: Config, argv: string[]): void {
   const file = JSON.parse(readFileSync(idsPath, 'utf8')) as {
     identifications: Identification[];
   };
+
+  // A day with no checklist has no location in its manifest. Supplying one here
+  // is the third location source: the answer is written into the registry, so
+  // the same place is reused by name from then on.
+  if (values.location) {
+    manifest.locationName = values.location;
+    for (const cluster of manifest.clusters) cluster.locationName = values.location;
+  }
+  if (values.lat && values.lon) {
+    manifest.latitude = Number(values.lat);
+    manifest.longitude = Number(values.lon);
+    if (!Number.isFinite(manifest.latitude) || !Number.isFinite(manifest.longitude)) {
+      throw new Error('--lat and --lon must be numbers');
+    }
+  }
+  // Refusing to guess is a valid outcome. Without a checklist, GPS, or an
+  // answer, the species is still worth recording; inventing a plausible nearby
+  // park would put a false claim into the photo's description permanently.
+  if (!manifest.locationName && !values['no-location']) {
+    throw new Error(
+      `No location for ${date}. This date has no checklist, so pass ` +
+        '--location "Name, City, State" (and --lat/--lon if known), ' +
+        'or --no-location to record the species without one.',
+    );
+  }
 
   const database = loadDatabase(config.databasePath);
   const report = applyIdentifications(manifest, file.identifications, database, {
