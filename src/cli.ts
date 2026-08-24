@@ -345,6 +345,10 @@ function applyCommand(config: Config, argv: string[]): void {
     manifest.locationName = values.location;
     for (const cluster of manifest.clusters) cluster.locationName = values.location;
   }
+  // Coordinates can be known when the place name is not: GPS triangulated from
+  // same-day phone photos is a measurement, while the name of the park would be
+  // a guess. --no-location with --lat/--lon writes the former and omits the
+  // latter rather than inventing one.
   if (values.lat && values.lon) {
     manifest.latitude = Number(values.lat);
     manifest.longitude = Number(values.lon);
