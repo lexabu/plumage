@@ -15,6 +15,8 @@ import { ChecklistStore } from './ebird/store.ts';
 import { importChecklist } from './ebird/import.ts';
 import { prepareDay, type DayManifest } from './identify/prepare.ts';
 import { applyIdentifications, type Identification } from './identify/apply.ts';
+import { applyCorrection } from './identify/correct.ts';
+import { assignSightingIds, deriveProvisionalCode } from './db/sighting.ts';
 
 const USAGE = `plumage — identify birds in Apple Photos and keep a sighting database
 
@@ -22,9 +24,11 @@ Usage
   plumage rebuild-db [--dry-run]   Rebuild the database from Photos descriptions
   plumage ebird import <id|url>    Import an eBird checklist to ground identifications
   plumage ebird list               Show imported checklists
+  plumage ebird resolve            Backfill official banding codes from taxonomy
   plumage prepare --date <date>    Group a day into encounters and render frames
   plumage apply --date <date>      Write reviewed identifications back to Photos
                                    (--location/--lat/--lon for ungrounded days)
+  plumage correct --to <species>   Fix a misidentification in Photos and the database
   plumage survey [--favorite]      List dates still needing identification
   plumage status                   Show species, photo, and location counts
   plumage albums                   List album titles in the library
@@ -100,9 +104,10 @@ function rebuildCommand(config: Config, argv: string[]): void {
 async function ebirdCommand(config: Config, argv: string[]): Promise<void> {
   const [subcommand, ...rest] = argv;
 
-  if (subcommand !== 'import' && subcommand !== 'list') {
+  if (subcommand !== 'import' && subcommand !== 'list' && subcommand !== 'resolve') {
     console.error('Usage: plumage ebird import <checklist-id-or-url>...');
     console.error('       plumage ebird list');
+    console.error('       plumage ebird resolve   (backfill official banding codes)');
     process.exitCode = 1;
     return;
   }
@@ -122,6 +127,59 @@ async function ebirdCommand(config: Config, argv: string[]): Promise<void> {
           `${String(checklist.species.length).padStart(3)} species  ${checklist.locationName}`,
       );
     }
+    return;
+  }
+
+  // Species identified outside a checklist never pass through the taxonomy, so
+  // their sighting ids fall back to a code derived from the common name. That
+  // derivation is ambiguous — distinct species can produce the same four
+  // letters — so codes are resolved against eBird once they are known.
+  if (subcommand === 'resolve') {
+    if (!config.ebirdApiKey) {
+      throw new Error(
+        'EBIRD_API_KEY is not set. Get a free key at https://ebird.org/api/keygen',
+      );
+    }
+    const client = new EbirdClient(config.ebirdApiKey);
+    const database = loadDatabase(config.databasePath);
+    const unresolved = database.species.filter((s) => s.bandingCode === null);
+
+    if (unresolved.length === 0) {
+      console.log('Every species already has an official banding code.');
+      return;
+    }
+
+    console.log(`Resolving ${unresolved.length} species against eBird taxonomy...`);
+    const all = await client.taxonomy();
+    const byCommonName = new Map(all.map((e) => [e.comName.toLowerCase(), e]));
+
+    let resolved = 0;
+    const missed: string[] = [];
+    for (const species of unresolved) {
+      const entry = byCommonName.get(species.commonName.toLowerCase());
+      const code = entry?.bandingCodes?.[0];
+      if (entry && code) {
+        species.ebirdCode = entry.speciesCode;
+        species.scientificName ??= entry.sciName;
+        species.bandingCode = code;
+        resolved += 1;
+      } else {
+        missed.push(species.commonName);
+      }
+    }
+
+    assignSightingIds(database.photos, (commonName) => {
+      const species = database.species.find((s) => s.commonName === commonName);
+      return species?.bandingCode ?? deriveProvisionalCode(commonName);
+    });
+
+    saveDatabase(config.databasePath, database);
+    console.log(`  resolved   ${resolved}`);
+    if (missed.length > 0) {
+      console.log(`  unmatched  ${missed.length}: ${missed.slice(0, 12).join(', ')}`);
+    }
+    console.log('');
+    console.log(`Updated ${config.databasePath}`);
     return;
   }
 
@@ -338,6 +396,78 @@ function applyCommand(config: Config, argv: string[]): void {
   console.log(`Updated ${config.databasePath}`);
 }
 
+function correctCommand(config: Config, argv: string[]): void {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      uuid: { type: 'string', multiple: true },
+      from: { type: 'string' },
+      date: { type: 'string' },
+      to: { type: 'string' },
+      scientific: { type: 'string' },
+      notes: { type: 'string', multiple: true },
+      sex: { type: 'string' },
+      qualifier: { type: 'string' },
+      confidence: { type: 'string' },
+      status: { type: 'string' },
+      'dry-run': { type: 'boolean', default: false },
+    },
+    allowPositionals: false,
+  });
+
+  if (!values.to) throw new Error('Pass --to "Correct Species Name"');
+  if (!values.uuid && !values.from && !values.date) {
+    throw new Error('Pass --uuid, --from, or --date to choose what to correct');
+  }
+
+  const database = loadDatabase(config.databasePath);
+  const report = applyCorrection(
+    database,
+    {
+      ...(values.uuid ? { uuids: values.uuid } : {}),
+      ...(values.from ? { fromCommonName: values.from } : {}),
+      ...(values.date ? { date: values.date } : {}),
+    },
+    {
+      commonName: values.to,
+      scientificName: values.scientific ?? null,
+      ...(values.notes ? { notes: values.notes } : {}),
+      ...(values.sex ? { sex: values.sex as never } : {}),
+      ...(values.qualifier !== undefined ? { qualifierRaw: values.qualifier } : {}),
+      ...(values.confidence ? { confidence: values.confidence as never } : {}),
+      ...(values.status ? { conservationStatus: values.status } : {}),
+    },
+    { dryRun: values['dry-run'] },
+  );
+
+  if (report.matched.length === 0) {
+    console.log('No photos matched.');
+    return;
+  }
+
+  console.log(`Correcting ${report.matched.length} photo(s) to ${values.to}:`);
+  for (const photo of report.matched) {
+    console.log(
+      `  ${photo.takenAt}  ${(photo.originalFilename ?? photo.uuid).padEnd(14)} was ` +
+        `${report.previousNames.get(photo.uuid) ?? '(unknown)'}`,
+    );
+  }
+  if (report.failures.length > 0) {
+    console.log(`  failures  ${report.failures.length}`);
+    for (const f of report.failures) console.log(`    ${f.uuid}: ${f.message}`);
+  }
+
+  if (values['dry-run']) {
+    console.log('');
+    console.log('Dry run — nothing written.');
+    return;
+  }
+
+  saveDatabase(config.databasePath, database);
+  console.log('');
+  console.log(`Wrote ${report.written} photo(s); updated ${config.databasePath}`);
+}
+
 function surveyCommand(config: Config, argv: string[]): void {
   const { values } = parseArgs({
     args: argv,
@@ -495,6 +625,9 @@ async function main(): Promise<void> {
       break;
     case 'apply':
       applyCommand(config, rest);
+      break;
+    case 'correct':
+      correctCommand(config, rest);
       break;
     case 'survey':
       surveyCommand(config, rest);

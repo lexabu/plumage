@@ -91,6 +91,23 @@ records what you *logged*, not what is in the frame, and birds get
 photographed without being entered. An identification outside the candidate
 list is flagged for review rather than overridden.
 
+**A prior must never outrank a field mark you can see.** The failure looks like
+this, from a real note this tool wrote:
+
+> *"showing contrast between bright red body and darker wings — large pale bill
+> and Texas April location favor Summer Tanager over Scarlet Tanager."*
+
+The diagnostic mark was observed and then argued away on range. It was a
+Scarlet Tanager: males are scarlet with jet-black wings and tail, while Summer
+Tanager males are uniformly rosy-red with no wing contrast. Range and checklist
+priors break ties between candidates that look alike; they do not overrule
+plumage that rules one out. When a note starts explaining why the visible
+evidence should be discounted, that is the tell.
+
+Fix one with `plumage correct`, which updates Photos and the database together
+and rewrites the notes — a note written for the wrong species usually carries
+the reasoning that caused the error.
+
 **eBird is optional.** Checklists only exist for sanctioned walks, which are a
 minority of birding days. Without one, location comes from the location
 registry, from GPS triangulation against phone photos taken the same day, or
