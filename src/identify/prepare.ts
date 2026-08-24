@@ -77,6 +77,10 @@ export interface PrepareOptions {
   originalsDir: string;
   workDir: string;
   filenamePrefixes?: string[];
+  /** Restrict to favorites, reproducing a Photos smart album condition. */
+  favorite?: boolean;
+  /** Restrict to a camera model, matched as a substring like Photos does. */
+  cameraModel?: string;
   gapSeconds?: number;
   samplesPerCluster?: number;
   /** Pull iCloud-only originals down through Photos rather than skipping them. */
@@ -115,10 +119,13 @@ export function prepareDay(options: PrepareOptions): DayManifest {
     samplesPerCluster = 3,
   } = options;
 
-  let assets = library.onDate(date, filenamePrefixes);
-  if (options.undescribedOnly) {
-    assets = assets.filter((a) => !a.description || a.description.trim() === '');
-  }
+  const assets = library.select({
+    date,
+    ...(filenamePrefixes ? { filenamePrefixes } : {}),
+    ...(options.favorite ? { favorite: true } : {}),
+    ...(options.cameraModel ? { cameraModel: options.cameraModel } : {}),
+    ...(options.undescribedOnly ? { undescribedOnly: true } : {}),
+  });
   const clusters = clusterByTime(assets, gapSeconds);
 
   const dayChecklists = store.onDate(date);

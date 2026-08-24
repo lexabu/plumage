@@ -24,6 +24,7 @@ Usage
   plumage ebird list               Show imported checklists
   plumage prepare --date <date>    Group a day into encounters and render frames
   plumage apply --date <date>      Write reviewed identifications back to Photos
+  plumage survey [--favorite]      List dates still needing identification
   plumage status                   Show species, photo, and location counts
   plumage albums                   List album titles in the library
   plumage doctor                   Check library access and configured credentials
@@ -182,6 +183,8 @@ function prepareCommand(config: Config, argv: string[]): void {
       gap: { type: 'string' },
       samples: { type: 'string' },
       out: { type: 'string' },
+      favorite: { type: 'boolean', default: false },
+      camera: { type: 'string' },
       'export-missing': { type: 'boolean', default: false },
       'undescribed-only': { type: 'boolean', default: false },
     },
@@ -204,6 +207,8 @@ function prepareCommand(config: Config, argv: string[]): void {
       ...(values.prefix ? { filenamePrefixes: values.prefix } : {}),
       ...(values.gap ? { gapSeconds: Number(values.gap) } : {}),
       ...(values.samples ? { samplesPerCluster: Number(values.samples) } : {}),
+      ...(values.favorite ? { favorite: true } : {}),
+      ...(values.camera ? { cameraModel: values.camera } : {}),
       ...(values['export-missing'] ? { exportMissing: true } : {}),
       ...(values['undescribed-only'] ? { undescribedOnly: true } : {}),
     });
@@ -301,6 +306,55 @@ function applyCommand(config: Config, argv: string[]): void {
   saveDatabase(config.databasePath, database);
   console.log('');
   console.log(`Updated ${config.databasePath}`);
+}
+
+function surveyCommand(config: Config, argv: string[]): void {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      favorite: { type: 'boolean', default: false },
+      camera: { type: 'string' },
+      all: { type: 'boolean', default: false },
+    },
+    allowPositionals: false,
+  });
+
+  const criteria = {
+    ...(values.favorite ? { favorite: true } : {}),
+    ...(values.camera ? { cameraModel: values.camera } : {}),
+  };
+
+  const library = PhotosLibrary.open(config.photosDatabase);
+  try {
+    const total = library.select(criteria).length;
+    const remaining = library.datesMatching({ ...criteria, undescribedOnly: true });
+    const outstanding = remaining.reduce((sum, d) => sum + d.count, 0);
+    const store = ChecklistStore.load(config.configDir);
+
+    console.log(`${total} photo(s) match; ${outstanding} still need identification`);
+    if (remaining.length === 0) {
+      console.log('Nothing outstanding.');
+      return;
+    }
+
+    console.log('');
+    console.log('date          need  checklist');
+    for (const { date, count } of remaining) {
+      const checklists = store.onDate(date);
+      const grounding =
+        checklists.length > 0
+          ? checklists.map((c) => c.locationName).join(', ')
+          : '—';
+      console.log(`${date}  ${String(count).padStart(5)}  ${grounding}`);
+    }
+
+    if (!values.all) {
+      console.log('');
+      console.log('Dates showing "—" have no checklist; location comes from GPS or from you.');
+    }
+  } finally {
+    library.close();
+  }
 }
 
 function statusCommand(config: Config): void {
@@ -411,6 +465,9 @@ async function main(): Promise<void> {
       break;
     case 'apply':
       applyCommand(config, rest);
+      break;
+    case 'survey':
+      surveyCommand(config, rest);
       break;
     case 'status':
       statusCommand(config);

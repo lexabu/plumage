@@ -148,6 +148,7 @@ export class PhotosLibrary {
       FROM ZASSET A
       LEFT JOIN ZADDITIONALASSETATTRIBUTES AA ON AA.ZASSET = A.Z_PK
       LEFT JOIN ZASSETDESCRIPTION D ON D.ZASSETATTRIBUTES = AA.Z_PK
+      LEFT JOIN ZEXTENDEDATTRIBUTES E ON E.ZASSET = A.Z_PK
     `;
   }
 
@@ -164,27 +165,72 @@ export class PhotosLibrary {
   }
 
   /**
-   * Assets captured on a local calendar date, optionally restricted to
-   * filename prefixes so a single camera's output can be selected.
+   * Assets matching a set of criteria.
+   *
+   * `favorite` plus `cameraModel` reproduces a Photos smart album exactly, and
+   * is the right way to target one camera body: filename prefixes are a proxy
+   * that breaks whenever two bodies write the same `DSC` prefix, whereas the
+   * camera model comes from EXIF and is what the album itself matches on.
    */
-  onDate(localDate: string, filenamePrefixes?: string[]): PhotoAsset[] {
+  select(criteria: {
+    date?: string;
+    favorite?: boolean;
+    /** Matched as a substring, the way Photos' "includes" condition works. */
+    cameraModel?: string;
+    filenamePrefixes?: string[];
+    undescribedOnly?: boolean;
+  }): PhotoAsset[] {
+    const conditions = ['A.ZTRASHEDSTATE = 0'];
+    const params: (string | number)[] = [];
+
+    if (criteria.date) {
+      conditions.push(
+        `date(A.ZDATECREATED + ${APPLE_EPOCH_OFFSET}, 'unixepoch', 'localtime') = ?`,
+      );
+      params.push(criteria.date);
+    }
+    if (criteria.favorite) conditions.push('A.ZFAVORITE = 1');
+    if (criteria.cameraModel) {
+      conditions.push('E.ZCAMERAMODEL LIKE ?');
+      params.push(`%${criteria.cameraModel}%`);
+    }
+    if (criteria.undescribedOnly) {
+      conditions.push("trim(coalesce(D.ZLONGDESCRIPTION, '')) = ''");
+    }
+
     const rows = this.#db
       .prepare(
         `${this.#assetSelect()}
-         WHERE date(A.ZDATECREATED + ${APPLE_EPOCH_OFFSET}, 'unixepoch', 'localtime') = ?
-           AND A.ZTRASHEDSTATE = 0
+         WHERE ${conditions.join(' AND ')}
          ORDER BY A.ZDATECREATED`,
       )
-      .all(localDate) as unknown as AssetRow[];
+      .all(...params) as unknown as AssetRow[];
 
     const assets = rows.map(toAsset);
-    if (!filenamePrefixes || filenamePrefixes.length === 0) return assets;
+    const prefixes = criteria.filenamePrefixes;
+    if (!prefixes || prefixes.length === 0) return assets;
 
     return assets.filter((a) =>
-      filenamePrefixes.some((p) =>
+      prefixes.some((p) =>
         (a.originalFilename ?? '').toUpperCase().startsWith(p.toUpperCase()),
       ),
     );
+  }
+
+  /** Local dates having at least one matching asset, with counts. */
+  datesMatching(criteria: {
+    favorite?: boolean;
+    cameraModel?: string;
+    undescribedOnly?: boolean;
+  }): { date: string; count: number }[] {
+    const counts = new Map<string, number>();
+    for (const asset of this.select(criteria)) {
+      const date = asset.takenAt.slice(0, 10);
+      counts.set(date, (counts.get(date) ?? 0) + 1);
+    }
+    return [...counts]
+      .map(([date, count]) => ({ date, count }))
+      .sort((a, b) => a.date.localeCompare(b.date));
   }
 
   /**
