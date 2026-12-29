@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { ChecklistStore } from '../src/ebird/store.ts';
+import { emptyDatabase } from '../src/db/types.ts';
+import { applyIdentifications } from '../src/identify/apply.ts';
+import { parseIdentifications } from '../src/identify/ids.ts';
 import { prepareDay } from '../src/identify/prepare.ts';
 
 test('a form on the checklist becomes its species, and every frame is listed', () => {
@@ -20,10 +23,17 @@ test('a form on the checklist becomes its species, and every frame is listed', (
       uuid, filename: '', directory: null, originalFilename: null, takenAt: `2020-01-01 ${time}`,
       latitude: null, longitude: null, description: null, favorite: false,
     });
-    const day = prepareDay('2020-01-01', ['09:00:00', '09:00:30', '09:01:00', '09:01:30', '09:10:00'].map((t, i) => asset(String(i), t)), store);
+    const day = prepareDay('2020-01-01', ['09:00:00', '09:00:30', '09:01:00', '09:01:30', '16:00:00'].map((t, i) => asset(String(i), t)), store);
     assert.deepEqual(day.candidates.map((c) => [c.commonName, c.scientificName]), [['Rock Pigeon', 'Columba livia']]);
     assert.deepEqual(day.clusters.map((c) => c.frames.length), [4, 1]);
-    assert.equal(day.locationName, 'Example Park');
+
+    // The afternoon photo is outside the checklist, so it gets none of its place.
+    const { identifications } = parseIdentifications('#1 | Rock Pigeon | unknown | high | x\n#2 | Rock Pigeon | unknown | high | x', day);
+    const { writes } = applyIdentifications(day, identifications, emptyDatabase(), { dryRun: true });
+    assert.deepEqual([writes[0]!.latitude, writes[0]!.longitude], [1, 2]);
+    assert.match(writes[0]!.description, /Location: Example Park/);
+    assert.equal(writes[4]!.latitude, undefined);
+    assert.doesNotMatch(writes[4]!.description, /Location:/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

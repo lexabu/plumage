@@ -47,7 +47,7 @@ npm run plumage -- doctor
 npm run plumage -- rebuild-db
 
 # Record a bird walk: its checklist (id or URL), its album, or both.
-# Send the missing half later and the two are joined.
+# Name both later and the two are joined.
 npm run plumage -- walk --checklist https://ebird.org/checklist/S000000000 --album "Spring walk"
 
 # Group a day, or every day in an album, into encounters and render sheets
@@ -82,8 +82,9 @@ DSC00031 | Snowy Egret (Egretta thula) | unknown | high | Yellow feet.
 
 `#5` is a whole encounter. A species on the day's checklist needs only its
 common name; any other needs the scientific name too, and is flagged. Leave a
-frame out when you cannot name the bird. `apply --dry-run` shows exactly what
-would be written.
+frame out when you cannot name the bird. `apply --dry-run` lists every caption
+and coordinate it would write. `apply` refuses names saved before the latest
+`prepare`, and asks for a place when an encounter is outside every checklist.
 
 `pack` refuses a frame that was not tagged against the checklist or whose
 species is not on it. It writes full-size copies to `work/<checklist>/upload/`,
@@ -147,7 +148,7 @@ The repository holds code and docs. Everything identifying lives in
 |---|---|
 | `database.json` | your sightings |
 | `checklists.json` | imported checklists — submission ids reveal where you were |
-| `walks.md` | which checklist goes with which album |
+| `walks.md` | which checklist goes with which album, in a table between two `plumage:walks` markers |
 | `ebird-taxonomy.json` | cached taxonomy |
 | `work/` | manifests, contact sheets and identifications |
 

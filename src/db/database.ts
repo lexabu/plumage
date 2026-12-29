@@ -1,8 +1,8 @@
 /** Load and save the sighting database, and derive its rollups. */
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
 
+import { replaceFile } from '../files.ts';
 import {
   type Database,
   type Location,
@@ -23,9 +23,8 @@ export function loadDatabase(path: string): Database {
 }
 
 export function saveDatabase(path: string, db: Database): void {
-  mkdirSync(dirname(path), { recursive: true });
   db.updatedAt = new Date().toISOString();
-  writeFileSync(path, `${JSON.stringify(db, null, 2)}\n`, 'utf8');
+  replaceFile(path, `${JSON.stringify(db, null, 2)}\n`);
 }
 
 /**

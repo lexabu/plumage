@@ -114,16 +114,13 @@ async function renderTile(path: string, view: SheetFrame['view'], layout: Layout
   let pipeline = sharp(image);
 
   const focus = view === 'focus' ? focusPoint(image) : null;
-  const region =
-    typeof view === 'object'
-      ? { x: view.x * width, y: view.y * height, width: view.width }
-      : focus && { ...focus, width: FOCUS_CROP_WIDTH };
+  const region = typeof view === 'object' ? view : focus && { ...focus, width: FOCUS_CROP_WIDTH };
   if (region) {
     const w = Math.min(Math.round(region.width), width);
     const h = Math.min(Math.round((region.width * layout.tileHeight) / layout.tileWidth), height);
     const clamp = (center: number, size: number, limit: number) =>
       Math.round(Math.max(0, Math.min(limit - size, center - size / 2)));
-    pipeline = pipeline.extract({ left: clamp(region.x, w, width), top: clamp(region.y, h, height), width: w, height: h });
+    pipeline = pipeline.extract({ left: clamp(region.x * width, w, width), top: clamp(region.y * height, h, height), width: w, height: h });
   }
   // The crop is in sensor coordinates, so the frame is turned upright after it.
   const upright = await pipeline.rotate(QUARTER_TURNS[orientation] ?? 0).toBuffer();

@@ -6,6 +6,7 @@
  * when the whole frame is scaled down.
  */
 
+/** Fractions of the frame, so a resized copy keeps the same point. */
 export interface FocusPoint {
   x: number;
   y: number;
@@ -33,7 +34,7 @@ function exifBlock(jpeg: Buffer): Buffer | null {
 }
 
 /**
- * The focus point in pixels of the unrotated image, or null when the photo
+ * The focus point on the unrotated image, or null when the photo
  * carries none (another brand, a stripped file, manual focus).
  */
 export function focusPoint(jpeg: Buffer): FocusPoint | null {
@@ -62,7 +63,7 @@ export function focusPoint(jpeg: Buffer): FocusPoint | null {
     const location = entry(notes, SONY_FOCUS_LOCATION);
     if (location === null) return null;
     const [width, height, x, y] = [0, 2, 4, 6].map((o) => u16(location + o)) as [number, number, number, number];
-    return x > 0 && y > 0 && x < width && y < height ? { x, y } : null;
+    return x > 0 && y > 0 && x < width && y < height ? { x: x / width, y: y / height } : null;
   } catch (error) {
     // Another brand's maker notes are not a directory, so offsets run off the end.
     if (error instanceof RangeError) return null;

@@ -1,14 +1,14 @@
 /**
  * The register of walks: which eBird checklist goes with which Photos album.
  *
- * It is one Markdown table inside a file you choose, so the notes around it
- * stay yours and there is no second copy to drift. Either half of a walk can be
- * recorded first and joined to the other later.
+ * It is one Markdown table between two markers in a file you choose, so the
+ * notes around it stay yours and there is no second copy to drift. Either half
+ * of a walk can be recorded first and joined to the other later.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
 
+import { replaceFile } from '../files.ts';
 import type { StoredChecklist } from './store.ts';
 
 export interface Walk {
@@ -20,44 +20,65 @@ export interface Walk {
   album: string | null;
 }
 
-const HEADER = '| Checklist | Date | Start | Location | Species | Album |';
-const DIVIDER = '|---|---|---|---|---|---|';
+const BEGIN = '<!-- plumage:walks -->';
+const END = '<!-- /plumage:walks -->';
+const COLUMNS = ['Checklist', 'Date', 'Start', 'Location', 'Species', 'Album'];
+const CHECKLIST_CELL = /^(?:(S\d+)|\[(S\d+)\]\(https:\/\/ebird\.org\/checklist\/\2\))?$/;
 
-/** Splits on pipes that are not escaped. */
-const cells = (row: string): string[] =>
-  row
-    .trim()
-    .slice(1, -1)
-    .split(/(?<!\\)\|/)
-    .map((c) => c.trim().replaceAll('\\|', '|'));
-
-function parseRow(row: string): Walk {
-  const values = cells(row);
-  if (values.length !== 6) throw new Error(`Walk register row needs 6 columns: ${row}`);
-  const [checklist, date, start, location, species, album] = values as [string, string, string, string, string, string];
-  const subId = /\bS\d+\b/.exec(checklist)?.[0] ?? null;
-  if (!subId && !album) throw new Error(`Walk register row names no checklist or album: ${row}`);
-  return { subId, date, start, location, species, album: album || null };
+/** The cells of one table row, or null when the line is not a complete row. */
+function cells(line: string): string[] | null {
+  const row = /^\|(.*)(?<!\\)\|$/.exec(line.trim())?.[1];
+  const values = row?.split(/(?<!\\)\|/).map((c) => c.trim().replaceAll('\\|', '|'));
+  return values?.length === COLUMNS.length ? values : null;
 }
 
-function renderRow(w: Walk): string {
-  const link = w.subId ? `[${w.subId}](https://ebird.org/checklist/${w.subId})` : '';
-  const row = [link, w.date, w.start, w.location, w.species, w.album ?? ''].map((c) => c.replaceAll('|', '\\|'));
-  return `| ${row.join(' | ')} |`;
+/** Anything not understood is refused: the next write would drop it. */
+function parseTable(table: string): Walk[] {
+  const [header, divider, ...rows] = table.split('\n').filter((l) => l.trim());
+  if (header === undefined) return [];
+  if (cells(header)?.join() !== COLUMNS.join() || !cells(divider ?? '')?.every((c) => /^:?-+:?$/.test(c))) {
+    throw new Error(`The walk register needs the columns ${COLUMNS.join(', ')}`);
+  }
+  return rows.map((row) => {
+    const values = cells(row);
+    const checklist = values && CHECKLIST_CELL.exec(values[0]!);
+    const subId = checklist?.[1] ?? checklist?.[2] ?? null;
+    if (!checklist || (!subId && !values[5])) throw new Error(`Cannot read this walk register row: ${row}`);
+    const [, date, start, location, species, album] = values as [string, string, string, string, string, string];
+    return { subId, date, start, location, species, album: album || null };
+  });
 }
 
-/** The table's rows, and the line range they fill. */
-function findTable(lines: string[]): { walks: Walk[]; from: number; to: number } | null {
-  const header = lines.findIndex((l) => l.trim() === HEADER);
-  if (header < 0) return null;
-  const from = header + 2;
-  let to = from;
-  while (lines[to]?.trim().startsWith('|')) to += 1;
-  return { walks: lines.slice(from, to).map(parseRow), from, to };
+function renderRow(cellsOfRow: string[]): string {
+  return `| ${cellsOfRow.map((c) => c.replaceAll('|', '\\|')).join(' | ')} |`;
+}
+
+function renderTable(walks: Walk[]): string {
+  const rows = walks.map((w) =>
+    renderRow([
+      w.subId ? `[${w.subId}](https://ebird.org/checklist/${w.subId})` : '',
+      w.date, w.start, w.location, w.species, w.album ?? '',
+    ]),
+  );
+  return [renderRow(COLUMNS), `|${'---|'.repeat(COLUMNS.length)}`, ...rows].join('\n');
+}
+
+/** Splits the file around the table. A file with no markers gets one at its end. */
+function split(text: string): { before: string; table: string; after: string } {
+  const parts = text.split(BEGIN);
+  if (parts.length === 1 && !text.includes(END)) {
+    const gap = text.trim() ? (text.endsWith('\n') ? '\n' : '\n\n') : '';
+    return { before: text + gap, table: '', after: '\n' };
+  }
+  const [table, after, extra] = (parts[1] ?? '').split(END);
+  if (parts.length !== 2 || after === undefined || extra !== undefined) {
+    throw new Error(`The walk register needs exactly one ${BEGIN} followed by one ${END}`);
+  }
+  return { before: parts[0]!, table: table!, after };
 }
 
 export function readWalks(text: string): Walk[] {
-  return findTable(text.split('\n'))?.walks ?? [];
+  return parseTable(split(text).table);
 }
 
 /** Adds what is new to the register's text. Recording the same thing twice changes nothing. */
@@ -66,9 +87,8 @@ export function recordWalk(text: string, entry: { checklist?: StoredChecklist; a
   const album = entry.album?.trim();
   if (!checklist && !album) throw new Error('Name a checklist, an album, or both');
 
-  const lines = text.split('\n');
-  const table = findTable(lines);
-  let walks = table?.walks ?? [];
+  const { before, table, after } = split(text);
+  let walks = parseTable(table);
 
   if (checklist) {
     const known = walks.find((w) => w.subId === checklist.subId);
@@ -91,18 +111,15 @@ export function recordWalk(text: string, entry: { checklist?: StoredChecklist; a
   }
 
   // Undated albums sort last, where they are easy to spot.
-  const sortKey = (w: Walk) => (w.date ? `${w.date} ${w.start}` : '~');
-  const rows = walks.sort((a, b) => sortKey(a).localeCompare(sortKey(b), 'en')).map(renderRow);
-  if (table) lines.splice(table.from, table.to - table.from, ...rows);
-  else lines.push(...(text.trim() ? [''] : []), HEADER, DIVIDER, ...rows, '');
-  return lines.join('\n');
+  const sortKey = (w: Walk) => (w.date ? `0 ${w.date} ${w.start}` : '1');
+  walks.sort((a, b) => sortKey(a).localeCompare(sortKey(b), 'en'));
+  return `${before}${BEGIN}\n${renderTable(walks)}\n${END}${after}`;
 }
 
 export function updateRegister(path: string, entry: { checklist?: StoredChecklist; album?: string }): boolean {
   const before = existsSync(path) ? readFileSync(path, 'utf8') : '';
   const after = recordWalk(before, entry);
   if (after === before) return false;
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, after, 'utf8');
+  replaceFile(path, after);
   return true;
 }

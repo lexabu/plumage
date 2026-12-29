@@ -48,7 +48,9 @@ async function photo(): Promise<Buffer> {
 
 test('focus point is read from maker notes, and absent ones are null', async () => {
   const plain = await photo();
-  assert.deepEqual(focusPoint(withFocus(plain, [4000, 2600, 3000, 700])), { x: 3000, y: 700 });
+  assert.deepEqual(focusPoint(withFocus(plain, [4000, 2600, 3000, 700])), { x: 3000 / 4000, y: 700 / 2600 });
+  // The recorded frame can be larger than the file.
+  assert.deepEqual(focusPoint(withFocus(plain, [8000, 5200, 6000, 1400])), { x: 3000 / 4000, y: 700 / 2600 });
   assert.equal(focusPoint(plain), null);
   assert.equal(focusPoint(withFocus(plain, [0, 0, 0, 0])), null);
 });

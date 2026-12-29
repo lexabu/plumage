@@ -43,11 +43,22 @@ test('a checklist is not quietly moved to another album', () => {
   assert.throws(() => recordWalk(linked, { checklist, album: 'Spring' }), /already linked/);
 });
 
-test('text after the table survives', () => {
-  const text = `${recordWalk('', { album: 'Winter' })}\n## After\n`;
+test('text around the table survives, even other tables and examples of this one', () => {
+  const other = '| Checklist | Date | Start | Location | Species | Album |\n|---|---|---|---|---|---|\n| mine | | | | | |\n';
+  const text = `${recordWalk(other, { album: 'Winter' })}| not | a walk |\n## After\n`;
   const next = recordWalk(text, { checklist, album: 'Winter' });
-  assert.ok(next.endsWith('\n## After\n'));
+  assert.ok(next.startsWith(other));
+  assert.ok(next.endsWith('\n| not | a walk |\n## After\n'));
   assert.equal(readWalks(next).length, 1);
+});
+
+test('a hand-edited table is read when aligned and refused when unclear', () => {
+  const table = recordWalk('', { checklist, album: 'Winter' });
+  const aligned = table.replace('| Checklist |', '| Checklist      |').replace('|---|', '| :--- |');
+  assert.deepEqual(readWalks(aligned), readWalks(table));
+  assert.throws(() => readWalks(table.replace('Winter |', 'Winter')), /Cannot read/);
+  assert.throws(() => readWalks(table.replace('| [S', '| see [S')), /Cannot read/);
+  assert.throws(() => readWalks(table + table), /exactly one/);
 });
 
 const photo = (name: string, commonName: string, extra: Partial<PhotoRecord> = {}): PhotoRecord => ({
@@ -75,8 +86,16 @@ test('packed frames go under the checklist row for their species', () => {
   ]);
 });
 
+test('a species listed with its forms goes under the species row', () => {
+  const [form, cardinal] = checklist.species as [StoredChecklist['species'][0], StoredChecklist['species'][0]];
+  const pack = (...names: string[]) =>
+    packFrames({ ...checklist, species: names.map((commonName) => ({ ...form, commonName })).concat(cardinal) }, [photo('DSC1', 'Rock Pigeon')], ['DSC1']);
+  assert.equal(pack('Rock Pigeon', 'Rock Pigeon (Feral Pigeon)')[0]!.species, 'Rock Pigeon');
+  assert.throws(() => pack('Rock Pigeon (Feral Pigeon)', 'Rock Pigeon (Wild type)'), /add it by hand/);
+});
+
 test('a frame that does not belong on the checklist is refused', () => {
-  const photos = [photo('DSC1', 'Snowy Owl'), photo('DSC2', 'Northern Cardinal', { ebirdSubId: 'S0000000001' })];
+  const photos = [photo('DSC1', 'Snowy Owl'), photo('DSC2', 'Northern Cardinal', { ebirdSubId: 'S00000000' })];
   assert.throws(() => packFrames(checklist, photos, ['DSC1']), /not on S000000000/);
   assert.throws(() => packFrames(checklist, photos, ['DSC2']), /No photos named DSC2/);
 });

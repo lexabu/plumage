@@ -12,14 +12,10 @@ const cluster = (index: number, frames: ReturnType<typeof frame>[]) => ({
   frames,
   ebirdSubId: null,
   locationName: null,
+  gps: null,
 });
 const manifest: DayManifest = {
   date: '2020-01-01',
-  photoCount: 5,
-  clusterCount: 2,
-  locationName: null,
-  latitude: null,
-  longitude: null,
   ungrounded: false,
   candidates: [
     { commonName: 'Northern Cardinal', scientificName: 'Cardinalis cardinalis', bandingCode: 'NOCA' },
@@ -64,4 +60,17 @@ test('mistakes are refused with the line number', () => {
   refuses('#1 | Carolina Wren | boy | high | x', /sex must be/);
   refuses('DSC00003..DSC00001 | Carolina Wren | unknown | high | x', /runs backwards/);
   refuses('#1 | Carolina Wren | high', /expected: frames/);
+  refuses('DSC00001..DSC00002..DSC09999 | Carolina Wren | unknown | high | x', /not one range/);
+});
+
+test('a range does not swallow another camera', () => {
+  const mixed = { ...manifest, clusters: [cluster(1, [frame('a', 'DSC00001'), frame('p', 'IMG_9'), frame('b', 'DSC00002')])] };
+  assert.throws(() => parseIdentifications('DSC00001..DSC00002 | Carolina Wren | unknown | high | x', mixed), /also covers IMG_9/);
+});
+
+test('a listed species keeps the checklist name, however it is written, and doubt is shown', () => {
+  const { identifications } = parseIdentifications('#1 | Northern Cardinal (Some form) | unknown | low | Red', manifest);
+  assert.equal(identifications[0]!.scientificName, 'Cardinalis cardinalis');
+  assert.equal(identifications[0]!.onChecklist, true);
+  assert.deepEqual(identifications[0]!.notes, ['Red', 'Uncertain identification.']);
 });

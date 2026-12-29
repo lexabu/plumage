@@ -2,7 +2,7 @@
 /** Plumage command line entry point. */
 
 import { parseArgs } from 'node:util';
-import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync, readFileSync } from 'node:fs';
 import { extname, join, dirname } from 'node:path';
 
 import { loadConfig, type Config } from './config/config.ts';
@@ -13,7 +13,7 @@ import { rebuildFromAssets } from './db/rebuild.ts';
 import { EbirdClient, normalizeSubId } from './ebird/client.ts';
 import { TaxonomyCache } from './ebird/taxonomy.ts';
 import { ChecklistStore } from './ebird/store.ts';
-import { importChecklist } from './ebird/import.ts';
+import { fetchChecklist, recordChecklist } from './ebird/import.ts';
 import { packFrames } from './ebird/pack.ts';
 import { updateRegister } from './ebird/walks.ts';
 import { prepareDay, type DayManifest } from './identify/prepare.ts';
@@ -30,7 +30,7 @@ Usage
   plumage ebird list               Show imported checklists
   plumage ebird resolve            Backfill official banding codes from taxonomy
   plumage walk [--checklist <id|url>] [--album <title>]
-                                   Record a walk, or join its two halves
+                                   Record a walk; name both to join its halves
   plumage prepare --date <date> | --album <title>
                                    Group each day into encounters and render sheets
   plumage look --date <date> <frame>[@x,y,width]...
@@ -123,10 +123,8 @@ async function ebirdCommand(config: Config, argv: string[]): Promise<void> {
     return;
   }
 
-  const store = ChecklistStore.load(config.configDir);
-
   if (subcommand === 'list') {
-    const checklists = store.all();
+    const checklists = ChecklistStore.load(config.configDir).all();
     if (checklists.length === 0) {
       console.log('No checklists imported yet.');
       console.log('Import one with: plumage ebird import <checklist-id-or-url>');
@@ -152,6 +150,7 @@ async function ebirdCommand(config: Config, argv: string[]): Promise<void> {
       );
     }
     const client = new EbirdClient(config.ebirdApiKey);
+    const all = await client.taxonomy();
     const database = loadDatabase(config.databasePath);
     const unresolved = database.species.filter((s) => s.bandingCode === null);
 
@@ -161,7 +160,6 @@ async function ebirdCommand(config: Config, argv: string[]): Promise<void> {
     }
 
     console.log(`Resolving ${unresolved.length} species against eBird taxonomy...`);
-    const all = await client.taxonomy();
     const byCommonName = new Map(all.map((e) => [e.comName.toLowerCase(), e]));
 
     let resolved = 0;
@@ -208,15 +206,19 @@ async function ebirdCommand(config: Config, argv: string[]): Promise<void> {
 
   const client = new EbirdClient(config.ebirdApiKey);
   const taxonomy = TaxonomyCache.load(config.configDir);
-  const database = loadDatabase(config.databasePath);
 
   for (const input of rest) {
-    const { checklist, refreshed, unresolved } = await importChecklist(input, {
-      client,
-      taxonomy,
-      store,
-      database,
-    });
+    const { checklist, unresolved } = await fetchChecklist(input, client, taxonomy);
+
+    // Loaded after the fetch and saved at once, so a command that ran while
+    // eBird was answering keeps what it saved.
+    const store = ChecklistStore.load(config.configDir);
+    const refreshed = store.has(checklist.subId);
+    store.put(checklist);
+    store.save();
+    const database = loadDatabase(config.databasePath);
+    recordChecklist(database, checklist);
+    saveDatabase(config.databasePath, database);
 
     const window = checklist.durationHrs
       ? `${checklist.obsDt} for ${checklist.durationHrs}h`
@@ -238,10 +240,6 @@ async function ebirdCommand(config: Config, argv: string[]): Promise<void> {
   }
 
   taxonomy.save();
-  store.save();
-  saveDatabase(config.databasePath, database);
-  console.log('');
-  console.log(`Wrote ${store.path}`);
 }
 
 async function walkCommand(config: Config, argv: string[]): Promise<void> {
@@ -283,12 +281,17 @@ async function packCommand(config: Config, argv: string[]): Promise<void> {
       return asset;
     });
 
-    rmSync(out, { recursive: true, force: true });
-    mkdirSync(upload, { recursive: true });
     mkdirSync(source.cacheDir, { recursive: true });
-    const photos = frames.map((f, i) => {
+    const originals = frames.map((f, i) => {
       const original = locate(assets[i]!, source);
       if (!original) throw new Error(`Could not get the original of ${f.frame}`);
+      return original;
+    });
+
+    rmSync(out, { recursive: true, force: true });
+    mkdirSync(upload, { recursive: true });
+    const photos = frames.map((f, i) => {
+      const original = originals[i]!;
       const file = join(upload, `${f.species.replace(/[^A-Za-z]+/g, '-').replace(/-$/, '')}-${f.frame}${extname(original)}`);
       copyFileSync(original, file);
       return { ...f, file };
@@ -375,9 +378,7 @@ async function prepareCommand(config: Config, argv: string[]): Promise<void> {
     const store = ChecklistStore.load(config.configDir);
     for (const [date, dayAssets] of days) {
       const manifest = prepareDay(date, dayAssets, store, values.gap ? Number(values.gap) : undefined);
-      const outputPath = manifestFile(config, date);
       mkdirSync(join(config.configDir, 'work', date), { recursive: true });
-      writeFileSync(outputPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 
       const byUuid = new Map(dayAssets.map((a) => [a.uuid, a]));
       const { sheets, missing } = await renderSheets(
@@ -392,8 +393,14 @@ async function prepareCommand(config: Config, argv: string[]): Promise<void> {
         join(config.configDir, 'work', date, 'sheet'),
       );
 
-      console.log(`${date}: ${manifest.photoCount} photos in ${manifest.clusterCount} encounters`);
-      if (manifest.locationName) console.log(`  location   ${manifest.locationName}`);
+      // Nobody can look at a frame that is on no sheet, so it cannot be tagged.
+      const unseen = new Set(missing.map((a) => a.uuid));
+      for (const cluster of manifest.clusters) cluster.frames = cluster.frames.filter((f) => !unseen.has(f.uuid));
+      writeFileSync(manifestFile(config, date), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+
+      console.log(`${date}: ${dayAssets.length} photos in ${manifest.clusters.length} encounters`);
+      const places = new Set(manifest.clusters.map((c) => c.locationName ?? 'unknown (outside any checklist)'));
+      console.log(`  location   ${[...places].join('; ')}`);
       if (manifest.ungrounded) {
         console.log('  checklist  none for this date — identification is ungrounded,');
         console.log('             and the location must come from GPS or from you');
@@ -401,7 +408,7 @@ async function prepareCommand(config: Config, argv: string[]): Promise<void> {
         console.log(`  checklist  ${manifest.candidates.map((c) => c.commonName).join(', ')}`);
       }
       if (missing.length > 0) {
-        console.log(`  missing    ${missing.length} original(s) not downloaded; use --export-missing`);
+        console.log(`  missing    ${missing.length} original(s) not downloaded, so they cannot be tagged; use --export-missing`);
       }
       for (const sheet of sheets) console.log(`  sheet      ${sheet}`);
       console.log(`  write      ${join(config.configDir, 'work', `${date}-ids.txt`)}`);
@@ -473,38 +480,38 @@ function applyCommand(config: Config, argv: string[]): void {
   });
 
   const date = requireDate(values.date);
-  const manifest = loadManifest(values.manifest ?? manifestFile(config, date), date);
+  const manifestPath = values.manifest ?? manifestFile(config, date);
+  const manifest = loadManifest(manifestPath, date);
   const idsPath = values.ids ?? join(config.configDir, 'work', `${date}-ids.txt`);
   if (!existsSync(idsPath)) throw new Error(`No identifications at ${idsPath}`);
+  // Preparing again can renumber encounters and add frames nobody looked at.
+  if (statSync(idsPath).mtimeMs < statSync(manifestPath).mtimeMs) {
+    throw new Error(`${idsPath} is older than the sheets. Check it against the new sheets, then save it again.`);
+  }
   const { identifications, untagged } = parseIdentifications(readFileSync(idsPath, 'utf8'), manifest);
 
-  // A day with no checklist has no location in its manifest. Supplying one here
-  // is the third location source: the answer is written into the registry, so
-  // the same place is reused by name from then on.
-  if (values.location) {
-    manifest.locationName = values.location;
-    for (const cluster of manifest.clusters) cluster.locationName = values.location;
+  // Encounters inside a checklist already have its place. These flags fill in the
+  // rest. Coordinates can be known when the name is not: GPS from same-day phone
+  // photos is a measurement, while the name of the park would be a guess, so
+  // --no-location with --lat/--lon writes the one and omits the other.
+  if ((values.lat === undefined) !== (values.lon === undefined)) throw new Error('Pass --lat and --lon together');
+  const gps = values.lat === undefined ? null : { latitude: Number(values.lat), longitude: Number(values.lon) };
+  if (gps && !(Math.abs(gps.latitude) <= 90 && Math.abs(gps.longitude) <= 180)) {
+    throw new Error('--lat and --lon must be coordinates in degrees');
   }
-  // Coordinates can be known when the place name is not: GPS triangulated from
-  // same-day phone photos is a measurement, while the name of the park would be
-  // a guess. --no-location with --lat/--lon writes the former and omits the
-  // latter rather than inventing one.
-  if (values.lat && values.lon) {
-    manifest.latitude = Number(values.lat);
-    manifest.longitude = Number(values.lon);
-    if (!Number.isFinite(manifest.latitude) || !Number.isFinite(manifest.longitude)) {
-      throw new Error('--lat and --lon must be numbers');
+  const named = new Set(identifications.map((i) => i.cluster));
+  for (const cluster of manifest.clusters.filter((c) => c.ebirdSubId === null)) {
+    cluster.locationName = values.location ?? null;
+    cluster.gps = gps;
+    // Refusing to guess is a valid outcome: inventing a plausible nearby park
+    // would put a false claim into the photo's description permanently.
+    if (named.has(cluster.index) && !values.location && !values['no-location']) {
+      throw new Error(
+        `Encounter #${cluster.index} at ${cluster.startedAt} is outside any checklist, so pass ` +
+          '--location "Name, City, State" (and --lat/--lon if known), ' +
+          'or --no-location to record the species without one.',
+      );
     }
-  }
-  // Refusing to guess is a valid outcome. Without a checklist, GPS, or an
-  // answer, the species is still worth recording; inventing a plausible nearby
-  // park would put a false claim into the photo's description permanently.
-  if (!manifest.locationName && !values['no-location']) {
-    throw new Error(
-      `No location for ${date}. This date has no checklist, so pass ` +
-        '--location "Name, City, State" (and --lat/--lon if known), ' +
-        'or --no-location to record the species without one.',
-    );
   }
 
   const database = loadDatabase(config.databasePath);
@@ -512,7 +519,7 @@ function applyCommand(config: Config, argv: string[]): void {
     dryRun: values['dry-run'],
   });
 
-  console.log(`${date}  ${manifest.locationName ?? 'location unknown'}`);
+  console.log(date);
   console.log(`  clusters applied  ${report.clustersApplied}`);
   console.log(`  photos written    ${report.photosWritten}`);
   if (untagged.length > 0) {
@@ -530,6 +537,11 @@ function applyCommand(config: Config, argv: string[]): void {
   }
 
   if (values['dry-run']) {
+    const names = new Map(manifest.clusters.flatMap((c) => c.frames).map((f) => [f.uuid, f.originalFilename ?? f.uuid]));
+    for (const w of report.writes) {
+      const at = w.latitude === undefined ? 'no GPS' : `${w.latitude}, ${w.longitude}`;
+      console.log(`\n${names.get(w.uuid)}  (${at})\n  ${w.description.replaceAll('\n', '\n  ')}`);
+    }
     console.log('');
     console.log('Dry run — nothing written to Photos or the database.');
     return;

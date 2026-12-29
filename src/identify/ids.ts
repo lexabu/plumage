@@ -55,10 +55,16 @@ export function parseIdentifications(
       if (found.length === 0) throw new Error(`no encounter ${token}`);
       return found;
     }
-    const [from, to = from] = token.split('..').map((s) => s.trim()) as [string, string?];
+    const [from, to = from, extra] = token.split('..').map((s) => s.trim()) as [string, string?, string?];
+    if (extra !== undefined) throw new Error(`${token} is not one range`);
     const [first, last] = [position(from), position(to)];
     if (last < first) throw new Error(`${token} runs backwards`);
-    return frames.slice(first, last + 1);
+    const range = frames.slice(first, last + 1);
+    // Another camera's shots can fall between the two in time.
+    const series = (name: string) => name.replace(/\d+$/, '');
+    const stranger = range.find((f) => series(f.name) !== series(range[0]!.name));
+    if (stranger) throw new Error(`${token} also covers ${stranger.name}; name the frames separately`);
+    return range;
   };
 
   const tagged = new Set<string>();
@@ -71,8 +77,9 @@ export function parseIdentifications(
       if (fields.length !== 5) throw new Error('expected: frames | species | sex | confidence | note');
       const [frameList, species, sexText, confidenceText, note] = fields as [string, string, string, string, string];
 
-      const candidate = manifest.candidates.find((c) => c.commonName.toLowerCase() === species.toLowerCase());
-      const named = candidate ? null : WITH_SCIENTIFIC.exec(species);
+      const named = WITH_SCIENTIFIC.exec(species);
+      const commonName = (named?.[1] ?? species).toLowerCase();
+      const candidate = manifest.candidates.find((c) => c.commonName.toLowerCase() === commonName);
       if (!candidate && !named) {
         throw new Error(`"${species}" is not on the checklist; write it as "Name (Scientific name)" if it is right`);
       }
@@ -94,7 +101,8 @@ export function parseIdentifications(
           qualifierRaw: sex === 'unknown' ? null : sex[0]!.toUpperCase() + sex.slice(1),
           confidence,
           onChecklist: manifest.ungrounded ? null : candidate !== undefined,
-          notes: note ? [note] : [],
+          // The doubt travels with the photo, not only in the database.
+          notes: [...(note ? [note] : []), ...(confidence === 'low' ? ['Uncertain identification.'] : [])],
         });
       }
     } catch (error) {

@@ -35,7 +35,8 @@ export interface Identification {
 
 export interface ApplyReport {
   clustersApplied: number;
-  clustersSkipped: number;
+  /** What was, or in a dry run would be, sent to Photos. */
+  writes: PhotoWrite[];
   photosWritten: number;
   failures: { uuid: string; message: string }[];
   /** Identifications not on the covering checklist — worth a second look. */
@@ -57,23 +58,21 @@ export function applyIdentifications(
 ): ApplyReport {
   const report: ApplyReport = {
     clustersApplied: 0,
-    clustersSkipped: 0,
+    writes: [],
     photosWritten: 0,
     failures: [],
     offChecklist: [],
   };
 
-  const writes: PhotoWrite[] = [];
+  const { writes } = report;
   const pending: PhotoRecord[] = [];
 
   for (const identification of identifications) {
     const cluster = findCluster(manifest, identification.cluster);
-    if (!cluster) {
-      report.clustersSkipped += 1;
-      continue;
-    }
+    if (!cluster) throw new Error(`No encounter #${identification.cluster} on ${manifest.date}`);
 
-    const locationName = cluster.locationName ?? manifest.locationName;
+    // Only the encounter's own place: another outing that day says nothing about it.
+    const { locationName, gps } = cluster;
     const description = renderDescription({
       commonName: identification.commonName,
       scientificName: identification.scientificName,
@@ -92,13 +91,7 @@ export function applyIdentifications(
 
     const location = locationName
       ? upsertLocation(database, locationName, {
-          ...(manifest.latitude !== null && manifest.longitude !== null
-            ? {
-                latitude: manifest.latitude,
-                longitude: manifest.longitude,
-                source: 'ebird-hotspot' as const,
-              }
-            : {}),
+          ...(gps ? { ...gps, source: cluster.ebirdSubId ? ('ebird-hotspot' as const) : ('user' as const) } : {}),
         })
       : null;
 
@@ -122,9 +115,7 @@ export function applyIdentifications(
       writes.push({
         uuid,
         description,
-        ...(manifest.latitude !== null && manifest.longitude !== null
-          ? { latitude: manifest.latitude, longitude: manifest.longitude }
-          : {}),
+        ...(gps ?? {}),
       });
 
       pending.push({
@@ -142,9 +133,7 @@ export function applyIdentifications(
         sightingId: null,
         ...(cluster.ebirdSubId ? { ebirdSubId: cluster.ebirdSubId } : {}),
         ...(identification.onChecklist === false ? { offChecklist: true } : {}),
-        ...(manifest.latitude !== null && manifest.longitude !== null
-          ? { gps: { latitude: manifest.latitude, longitude: manifest.longitude } }
-          : {}),
+        ...(gps ? { gps } : {}),
       });
     }
 

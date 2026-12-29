@@ -6,6 +6,7 @@
  * everything needed to identify the day, with no identification performed yet.
  */
 
+import type { GpsCoordinates } from '../db/types.ts';
 import type { PhotoAsset } from '../photos/library.ts';
 import { clusterByTime } from '../photos/cluster.ts';
 import { matchPhoto, toWindow, type ChecklistWindow } from '../ebird/match.ts';
@@ -33,16 +34,11 @@ export interface PreparedCluster {
   /** Checklist covering this cluster, when one does. */
   ebirdSubId: string | null;
   locationName: string | null;
+  gps: GpsCoordinates | null;
 }
 
 export interface DayManifest {
   date: string;
-  photoCount: number;
-  clusterCount: number;
-  /** Where the day happened, when a single location could be established. */
-  locationName: string | null;
-  latitude: number | null;
-  longitude: number | null;
   /**
    * Species recorded on covering checklists. A prior for identification, never
    * ground truth — birds get photographed without being logged.
@@ -109,26 +105,15 @@ export function prepareDay(
       })),
       ebirdSubId: checklist?.subId ?? null,
       locationName: checklist?.locationName ?? null,
+      gps:
+        checklist && Number.isFinite(checklist.latitude) && Number.isFinite(checklist.longitude)
+          ? { latitude: checklist.latitude, longitude: checklist.longitude }
+          : null,
     };
   });
 
-  // A day is treated as single-location only when every grounded cluster agrees;
-  // otherwise the location belongs to each cluster, not to the day.
-  const locationNames = new Set(
-    prepared.map((c) => c.locationName).filter((n): n is string => n !== null),
-  );
-  const singleLocation = locationNames.size === 1 ? [...locationNames][0]! : null;
-  const locatingChecklist = singleLocation
-    ? dayChecklists.find((c) => c.locationName === singleLocation)
-    : undefined;
-
   return {
     date,
-    photoCount: assets.length,
-    clusterCount: clusters.length,
-    locationName: singleLocation,
-    latitude: locatingChecklist?.latitude ?? null,
-    longitude: locatingChecklist?.longitude ?? null,
     candidates: candidatesFrom(dayChecklists),
     ungrounded: dayChecklists.length === 0,
     clusters: prepared,

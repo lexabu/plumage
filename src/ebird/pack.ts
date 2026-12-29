@@ -23,15 +23,18 @@ export interface PackedFrame {
 }
 
 export function packFrames(checklist: StoredChecklist, photos: PhotoRecord[], names: string[]): PackedFrame[] {
-  const rows = new Map(checklist.species.map((s) => [speciesOnly(s.commonName), s.commonName]));
+  const rows = Map.groupBy(checklist.species.map((s) => s.commonName), speciesOnly);
   const tagged = photos.filter((p) => p.ebirdSubId === checklist.subId);
 
   const packed = [...new Set(names.map(frameName))].map((name): PackedFrame => {
     const matches = tagged.filter((p) => frameName(p.originalFilename ?? p.uuid) === name);
     if (matches.length !== 1) throw new Error(`${matches.length || 'No'} photos named ${name} are tagged for ${checklist.subId}`);
     const photo = matches[0]!;
-    const species = rows.get(photo.commonName);
-    if (!species) throw new Error(`${name} is a ${photo.commonName}, which is not on ${checklist.subId}`);
+    const candidates = rows.get(photo.commonName);
+    if (!candidates) throw new Error(`${name} is a ${photo.commonName}, which is not on ${checklist.subId}`);
+    // A list can hold a species and its named forms; the caption only says the species.
+    const species = candidates.length === 1 ? candidates[0]! : candidates.find((c) => c === photo.commonName);
+    if (!species) throw new Error(`${name} could go under ${candidates.join(' or ')}; add it by hand`);
     return { uuid: photo.uuid, frame: name, species, checkId: photo.confidence !== 'high' };
   });
 

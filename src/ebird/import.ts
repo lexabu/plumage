@@ -6,30 +6,17 @@
 
 import { EbirdClient, normalizeSubId, type Checklist } from './client.ts';
 import { TaxonomyCache, bandingCodeOf } from './taxonomy.ts';
-import { ChecklistStore, type StoredChecklist } from './store.ts';
+import type { StoredChecklist } from './store.ts';
 import { upsertLocation, upsertSpecies } from '../db/database.ts';
 import type { Database } from '../db/types.ts';
 
-export interface ImportResult {
-  checklist: StoredChecklist;
-  /** True when this checklist was already in the store and got refreshed. */
-  refreshed: boolean;
-  /** Species codes the taxonomy could not resolve. */
-  unresolved: string[];
-}
-
-export async function importChecklist(
+/** Fetches a checklist. `unresolved` lists species codes the taxonomy does not know. */
+export async function fetchChecklist(
   input: string,
-  options: {
-    client: EbirdClient;
-    taxonomy: TaxonomyCache;
-    store: ChecklistStore;
-    database: Database;
-  },
-): Promise<ImportResult> {
-  const { client, taxonomy, store, database } = options;
+  client: EbirdClient,
+  taxonomy: TaxonomyCache,
+): Promise<{ checklist: StoredChecklist; unresolved: string[] }> {
   const subId = normalizeSubId(input);
-  const refreshed = store.has(subId);
 
   const checklist: Checklist = await client.checklist(subId);
   const codes = checklist.obs.map((o) => o.speciesCode);
@@ -84,7 +71,12 @@ export async function importChecklist(
     importedAt: new Date().toISOString(),
   };
 
-  store.put(stored);
+  return { checklist: stored, unresolved };
+}
+
+/** Folds a fetched checklist's location and species into the sighting database. */
+export function recordChecklist(database: Database, checklist: StoredChecklist): void {
+  const { locationName, latitude, longitude, locId, species } = checklist;
 
   // Register the hotspot as a location. `upsertLocation` only fills gaps, so an
   // existing entry keeps whatever coordinates it already had.
@@ -93,10 +85,10 @@ export async function importChecklist(
       latitude,
       longitude,
       source: 'ebird-hotspot',
-      ebirdLocId: checklist.locId,
+      ebirdLocId: locId,
     });
   } else {
-    upsertLocation(database, locationName, { ebirdLocId: checklist.locId });
+    upsertLocation(database, locationName, { ebirdLocId: locId });
   }
 
   // Backfill authoritative codes onto species already in the database, and
@@ -108,6 +100,4 @@ export async function importChecklist(
       bandingCode: entry.bandingCode,
     });
   }
-
-  return { checklist: stored, refreshed, unresolved };
 }
