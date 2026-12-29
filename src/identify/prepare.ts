@@ -124,8 +124,8 @@ export function prepareDay(
 
   return {
     date,
-    candidates: candidatesFrom(dayChecklists),
-    ungrounded: dayChecklists.length === 0,
+    candidates: candidatesFrom(outings),
+    ungrounded: outings.length === 0,
     clusters: prepared,
   };
 }
