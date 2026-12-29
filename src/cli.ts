@@ -2,20 +2,20 @@
 /** Plumage command line entry point. */
 
 import { parseArgs } from 'node:util';
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, statSync, writeFileSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 import { loadConfig, type Config } from './config/config.ts';
 import { PhotosLibrary } from './photos/library.ts';
-import { copyWithoutCaption, exportPhoto, renderSheets, type Region, type SheetFrame, type SheetSource } from './photos/sheets.ts';
+import { renderSheets, type Region, type SheetFrame, type SheetSource } from './photos/sheets.ts';
 import { loadDatabase, saveDatabase, summarize, speciesCounts } from './db/database.ts';
 import { rebuildFromAssets } from './db/rebuild.ts';
 import { EbirdClient, normalizeSubId } from './ebird/client.ts';
 import { TaxonomyCache } from './ebird/taxonomy.ts';
-import { ChecklistStore, isGroup } from './ebird/store.ts';
+import { ChecklistStore } from './ebird/store.ts';
 import { fetchChecklist, recordChecklist } from './ebird/import.ts';
 import { editPhoto } from './photos/edit.ts';
-import { packFrames, requireWalkList } from './ebird/pack.ts';
+import { packCommand, postedCommand } from './ebird/upload-commands.ts';
 import { updateRegister } from './ebird/walks.ts';
 import type { PhotoRecord } from './db/types.ts';
 import {
@@ -44,6 +44,9 @@ Usage
   plumage apply --date <date>      Write reviewed identifications back to Photos
                                    (--location/--lat/--lon for ungrounded days)
   plumage pack <id|url> <frame>... Gather tagged photos to add to the walk's checklist
+  plumage posted <id|url> <frame>... [--read-back <date|time>] [--dry-run]
+                                   Record photos seen on the checklist's live page,
+                                   so pack leaves them out
   plumage edit <in> <out> <x,y,width> [--tone 1.2] [--aspect 4:5]
                                    Crop, lift shadows and sharpen one photo to share
   plumage correct --to <species>   Fix a misidentification in Photos and the database
@@ -268,57 +271,6 @@ async function walkCommand(config: Config, argv: string[]): Promise<void> {
     ...(values.album ? { album: values.album } : {}),
   });
   console.log(`${changed ? 'Recorded in' : 'Already in'} ${config.walksPath}`);
-}
-
-/** Writes work/<checklist>/: `upload/` with full-size files, `manifest.json`, and sheets to approve. */
-async function packCommand(config: Config, argv: string[]): Promise<void> {
-  const { values, positionals } = parseArgs({ args: argv, options: { 'own-outing': { type: 'boolean', default: false } }, allowPositionals: true });
-  const [input, ...names] = positionals;
-  if (!input || names.length === 0) throw new Error('Usage: plumage pack <checklist-id-or-url> <frame>... [--own-outing]');
-  const subId = normalizeSubId(input);
-  const store = ChecklistStore.load(config.configDir);
-  const checklist = store.get(subId);
-  if (!checklist) throw new Error(`${subId} is not imported. Run: plumage walk --checklist ${subId}`);
-  requireWalkList(checklist, store.onDate(checklist.obsDt.slice(0, 10)), values['own-outing']);
-  if (!isGroup(checklist)) console.log(`Note: ${subId} is a solo list. Were you on a group walk that day? Its list may not be imported.`);
-  const frames = packFrames(checklist, loadDatabase(config.databasePath).photos, names);
-
-  const date = checklist.obsDt.slice(0, 10);
-  const out = join(config.configDir, 'work', subId);
-  mkdirSync(join(config.configDir, 'work'), { recursive: true });
-  // Built aside and swapped in whole, so a failed run never mixes with the last one.
-  const staging = mkdtempSync(join(config.configDir, 'work', '.pack-'));
-  const library = PhotosLibrary.open(config.photosDatabase);
-  try {
-    const byUuid = new Map(library.select({ date }).map((a) => [a.uuid, a]));
-    const raw = join(staging, 'raw');
-    mkdirSync(raw);
-    mkdirSync(join(staging, 'upload'));
-    const photos = [];
-    const tiles: SheetFrame[] = [];
-    for (const f of frames) {
-      const asset = byUuid.get(f.uuid);
-      if (!asset) throw new Error(`${f.frame} is no longer in Photos`);
-      const exported = exportPhoto(f.uuid, raw, 'edited');
-      if (!exported) throw new Error(`Photos could not export ${f.frame}; the last pack is unchanged and may be out of date`);
-      const file = join('upload', `${f.species.replace(/[^A-Za-z]+/g, '-').replace(/-$/, '')}-${f.frame}.jpeg`);
-      await copyWithoutCaption(exported, join(staging, file));
-      photos.push({ ...f, file: join(out, file) });
-      tiles.push({ asset, label: `${f.species}  ${f.frame}${f.checkId ? '  CHECK ID' : ''}`, view: 'full', path: join(staging, file) });
-    }
-    rmSync(raw, { recursive: true });
-    writeFileSync(join(staging, 'manifest.json'), `${JSON.stringify({ subId, photos }, null, 2)}\n`, 'utf8');
-    const { sheets } = await renderSheets(tiles, sheetSource(config, date, false), join(staging, 'sheet'));
-
-    rmSync(out, { recursive: true, force: true });
-    renameSync(staging, out);
-    console.log(`${photos.length} photos of ${new Set(frames.map((f) => f.species)).size} species for ${subId}`);
-    for (const sheet of sheets) console.log(`  sheet      ${join(out, basename(sheet))}`);
-    console.log(`  upload     ${join(out, 'upload')}`);
-  } finally {
-    library.close();
-    rmSync(staging, { recursive: true, force: true });
-  }
 }
 
 async function editCommand(argv: string[]): Promise<void> {
@@ -871,6 +823,9 @@ async function main(): Promise<void> {
       break;
     case 'pack':
       await packCommand(config, rest);
+      break;
+    case 'posted':
+      postedCommand(config, rest);
       break;
     case 'edit':
       await editCommand(rest);
