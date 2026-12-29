@@ -15,7 +15,7 @@ import { TaxonomyCache } from './ebird/taxonomy.ts';
 import { ChecklistStore, isGroup } from './ebird/store.ts';
 import { fetchChecklist, recordChecklist } from './ebird/import.ts';
 import { editPhoto } from './photos/edit.ts';
-import { packFrames, requireWalkList } from './ebird/pack.ts';
+import { findFrames, packFrames, requireWalkList } from './ebird/pack.ts';
 import { updateRegister } from './ebird/walks.ts';
 import type { PhotoRecord } from './db/types.ts';
 import {
@@ -44,6 +44,9 @@ Usage
   plumage apply --date <date>      Write reviewed identifications back to Photos
                                    (--location/--lat/--lon for ungrounded days)
   plumage pack <id|url> <frame>... Gather tagged photos to add to the walk's checklist
+  plumage posted <id|url> <frame>... [--read-back <date|time>] [--dry-run]
+                                   Record photos seen on the checklist's live page,
+                                   so pack leaves them out
   plumage edit <in> <out> <x,y,width> [--tone 1.2] [--aspect 4:5]
                                    Crop, lift shadows and sharpen one photo to share
   plumage correct --to <species>   Fix a misidentification in Photos and the database
@@ -281,10 +284,20 @@ async function packCommand(config: Config, argv: string[]): Promise<void> {
   if (!checklist) throw new Error(`${subId} is not imported. Run: plumage walk --checklist ${subId}`);
   requireWalkList(checklist, store.onDate(checklist.obsDt.slice(0, 10)), values['own-outing']);
   if (!isGroup(checklist)) console.log(`Note: ${subId} is a solo list. Were you on a group walk that day? Its list may not be imported.`);
-  const frames = packFrames(checklist, loadDatabase(config.databasePath).photos, names);
+  const posted = store.postedPhotos();
+  const { frames, alreadyPosted } = packFrames(checklist, loadDatabase(config.databasePath).photos, names, posted);
 
   const date = checklist.obsDt.slice(0, 10);
   const out = join(config.configDir, 'work', subId);
+  if (alreadyPosted.length > 0) {
+    console.log(`Left out ${alreadyPosted.length} already on eBird:`);
+    for (const f of alreadyPosted) console.log(`  ${f.species}  ${f.frame}  on ${posted.get(f.uuid)}`);
+  }
+  if (frames.length === 0) {
+    console.log('Nothing left to pack.');
+    if (existsSync(out)) console.log(`Do not upload from ${out}: it is from an earlier run.`);
+    return;
+  }
   mkdirSync(join(config.configDir, 'work'), { recursive: true });
   // Built aside and swapped in whole, so a failed run never mixes with the last one.
   const staging = mkdtempSync(join(config.configDir, 'work', '.pack-'));
@@ -319,6 +332,33 @@ async function packCommand(config: Config, argv: string[]): Promise<void> {
     library.close();
     rmSync(staging, { recursive: true, force: true });
   }
+}
+
+/** Run after reading the checklist's live page back, never before: `pack` trusts this record. */
+function postedCommand(config: Config, argv: string[]): void {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    options: { 'read-back': { type: 'string' }, 'dry-run': { type: 'boolean', default: false } },
+    allowPositionals: true,
+  });
+  const [input, ...names] = positionals;
+  if (!input || names.length === 0) throw new Error('Usage: plumage posted <checklist-id-or-url> <frame>... [--read-back <date|time>] [--dry-run]');
+  const readBackAt = values['read-back'] ?? new Date().toISOString();
+  if (!/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$/.test(readBackAt) || Number.isNaN(Date.parse(readBackAt))) {
+    throw new Error(`--read-back looks like 2026-08-23 or 2026-08-23T14:05:00Z (got "${readBackAt}")`);
+  }
+
+  const subId = normalizeSubId(input);
+  const store = ChecklistStore.load(config.configDir);
+  const checklist = store.get(subId);
+  if (!checklist) throw new Error(`${subId} is not imported. Run: plumage walk --checklist ${subId}`);
+  const frames = findFrames(checklist, loadDatabase(config.databasePath).photos, names);
+  const added = new Set(store.recordPosted(subId, frames.map(({ uuid, species }) => ({ uuid, species, readBackAt }))).map((p) => p.uuid));
+
+  for (const f of frames) console.log(`  ${added.has(f.uuid) ? 'new      ' : 'recorded '}  ${f.species}  ${f.frame}`);
+  console.log(`${added.size} new, ${frames.length - added.size} already recorded, for ${subId}`);
+  if (values['dry-run']) console.log('Dry run — nothing written.');
+  else if (added.size > 0) store.save();
 }
 
 async function editCommand(argv: string[]): Promise<void> {
@@ -871,6 +911,9 @@ async function main(): Promise<void> {
       break;
     case 'pack':
       await packCommand(config, rest);
+      break;
+    case 'posted':
+      postedCommand(config, rest);
       break;
     case 'edit':
       await editCommand(rest);

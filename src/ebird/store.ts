@@ -11,6 +11,16 @@ import { join } from 'node:path';
 
 import { replaceFile } from '../files.ts';
 
+/** A photo seen on the checklist's live page after it was uploaded. */
+export interface PostedPhoto {
+  /** Apple Photos asset UUID. File names repeat across years, and some photos have none. */
+  uuid: string;
+  /** The checklist row it was added under. */
+  species: string;
+  /** ISO 8601. A date alone when the time was not kept. */
+  readBackAt: string;
+}
+
 /** A checklist reduced to what identification actually needs. */
 export interface StoredChecklist {
   subId: string;
@@ -36,6 +46,8 @@ export interface StoredChecklist {
     howManyStr?: string;
   }[];
   importedAt: string;
+  /** Photos already on this checklist. eBird's API does not report them, so an import cannot restore these. */
+  posted?: PostedPhoto[];
 }
 
 /** More than one person: a group walk, whose list everyone on it shares. */
@@ -82,8 +94,26 @@ export class ChecklistStore {
     return this.#checklists.has(subId);
   }
 
+  /** Stores a checklist. Refreshing one keeps its posted photos. */
   put(checklist: StoredChecklist): void {
-    this.#checklists.set(checklist.subId, checklist);
+    const posted = this.#checklists.get(checklist.subId)?.posted;
+    this.#checklists.set(checklist.subId, { ...(posted ? { posted } : {}), ...checklist });
+  }
+
+  /** Adds photos to a checklist's record and returns the new ones. A photo already there keeps its first entry. */
+  recordPosted(subId: string, photos: PostedPhoto[]): PostedPhoto[] {
+    const checklist = this.get(subId);
+    if (!checklist) throw new Error(`${subId} is not imported. Run: plumage walk --checklist ${subId}`);
+    const posted = new Map(checklist.posted?.map((p) => [p.uuid, p]));
+    const added = photos.filter((p) => !posted.has(p.uuid));
+    for (const photo of added) posted.set(photo.uuid, photo);
+    if (added.length > 0) this.put({ ...checklist, posted: [...posted.values()] });
+    return added;
+  }
+
+  /** The checklist each posted photo is on, by photo UUID. */
+  postedPhotos(): Map<string, string> {
+    return new Map(this.all().flatMap((c) => (c.posted ?? []).map((p) => [p.uuid, c.subId] as const)));
   }
 
   save(): void {

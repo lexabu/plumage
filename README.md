@@ -63,6 +63,9 @@ npm run plumage -- apply --date 2026-08-23
 # Gather your best tagged photos to add to the checklist
 npm run plumage -- pack S000000000 DSC00012 DSC00031
 
+# After uploading them and checking the live page, record them
+npm run plumage -- posted S000000000 DSC00012 DSC00031
+
 # Crop to 30% of the frame around the bird, and lift the shadows
 npm run plumage -- edit in.jpeg out.jpeg 0.5,0.4,0.3 --tone 1.2
 
@@ -104,6 +107,13 @@ and without the captions, to `work/<checklist>/upload/`,
 named by species, and a sheet to approve. It does not upload: eBird has a bot
 check, and photos there are public. Add them on the checklist's media page in a
 signed-in browser.
+
+Once the checklist's live page shows them, `posted` records each photo, its
+species and the time in `checklists.json`. `pack` then leaves those photos out
+and says how many. Photos are matched by their Photos UUID, since file names
+repeat. When two photos on a checklist share a name, or one has none, give
+`pack` and `posted` the UUID in place of the frame. For photos you checked
+earlier, use `--read-back 2026-08-23`.
 
 `species-albums` fills a `Bird Species` folder in Photos with one album per
 species. The folder is Plumage's: a photo tagged as another bird leaves an album
@@ -168,7 +178,7 @@ The repository holds code and docs. Everything identifying lives in
 | | |
 |---|---|
 | `database.json` | your sightings |
-| `checklists.json` | imported checklists — submission ids reveal where you were |
+| `checklists.json` | imported checklists and the photos posted to each — submission ids reveal where you were |
 | `walks.md` | which checklist goes with which album, in a table between two `plumage:walks` markers |
 | `ebird-taxonomy.json` | cached taxonomy |
 | `work/` | manifests, contact sheets and identifications |
