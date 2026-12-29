@@ -15,6 +15,8 @@ export interface Config {
   configDir: string;
   /** Path to the sighting database JSON. */
   databasePath: string;
+  /** Markdown file holding the register of walks. */
+  walksPath: string;
   /** Path to the .photoslibrary bundle. */
   photosLibrary: string;
   /** Path to Photos.sqlite inside the bundle. */
@@ -63,6 +65,7 @@ export function loadConfig(): Config {
   return {
     configDir,
     databasePath: envPath('PLUMAGE_DB_PATH') ?? join(configDir, 'database.json'),
+    walksPath: envPath('PLUMAGE_WALKS') ?? join(configDir, 'walks.md'),
     photosLibrary,
     photosDatabase: join(photosLibrary, 'database', 'Photos.sqlite'),
     originalsDir: join(photosLibrary, 'originals'),

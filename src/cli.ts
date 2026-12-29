@@ -2,18 +2,20 @@
 /** Plumage command line entry point. */
 
 import { parseArgs } from 'node:util';
-import { existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { extname, join, dirname } from 'node:path';
 
 import { loadConfig, type Config } from './config/config.ts';
 import { PhotosLibrary } from './photos/library.ts';
-import { renderSheets, type Region, type SheetFrame, type SheetSource } from './photos/sheets.ts';
+import { locate, renderSheets, type Region, type SheetFrame, type SheetSource } from './photos/sheets.ts';
 import { loadDatabase, saveDatabase, summarize, speciesCounts } from './db/database.ts';
 import { rebuildFromAssets } from './db/rebuild.ts';
-import { EbirdClient } from './ebird/client.ts';
+import { EbirdClient, normalizeSubId } from './ebird/client.ts';
 import { TaxonomyCache } from './ebird/taxonomy.ts';
 import { ChecklistStore } from './ebird/store.ts';
 import { importChecklist } from './ebird/import.ts';
+import { packFrames } from './ebird/pack.ts';
+import { updateRegister } from './ebird/walks.ts';
 import { prepareDay, type DayManifest } from './identify/prepare.ts';
 import { applyIdentifications } from './identify/apply.ts';
 import { frameName, parseIdentifications } from './identify/ids.ts';
@@ -27,12 +29,15 @@ Usage
   plumage ebird import <id|url>    Import an eBird checklist to ground identifications
   plumage ebird list               Show imported checklists
   plumage ebird resolve            Backfill official banding codes from taxonomy
+  plumage walk [--checklist <id|url>] [--album <title>]
+                                   Record a walk, or join its two halves
   plumage prepare --date <date> | --album <title>
                                    Group each day into encounters and render sheets
   plumage look --date <date> <frame>[@x,y,width]...
                                    Render whole frames, or a closer crop of one
   plumage apply --date <date>      Write reviewed identifications back to Photos
                                    (--location/--lat/--lon for ungrounded days)
+  plumage pack <id|url> <frame>... Gather tagged photos to add to a checklist
   plumage correct --to <species>   Fix a misidentification in Photos and the database
   plumage survey [--favorite]      List dates still needing identification
   plumage status                   Show species, photo, and location counts
@@ -42,6 +47,7 @@ Usage
 Configuration (all optional; nothing personal is compiled in)
   PLUMAGE_CONFIG_DIR       Config/state directory     (default ~/.config/plumage)
   PLUMAGE_DB_PATH          Sighting database JSON     (default <configDir>/database.json)
+  PLUMAGE_WALKS            Register of walks, Markdown (default <configDir>/walks.md)
   PLUMAGE_PHOTOS_LIBRARY   .photoslibrary bundle      (default ~/Pictures/Photos Library.photoslibrary)
   PLUMAGE_ALBUM            Default album to scan
   EBIRD_API_KEY            eBird API key              (optional; grounding is additive)
@@ -236,6 +242,74 @@ async function ebirdCommand(config: Config, argv: string[]): Promise<void> {
   saveDatabase(config.databasePath, database);
   console.log('');
   console.log(`Wrote ${store.path}`);
+}
+
+async function walkCommand(config: Config, argv: string[]): Promise<void> {
+  const { values } = parseArgs({
+    args: argv,
+    options: { checklist: { type: 'string' }, album: { type: 'string' } },
+    allowPositionals: false,
+  });
+  const subId = values.checklist ? normalizeSubId(values.checklist) : null;
+  if (subId && !ChecklistStore.load(config.configDir).has(subId)) await ebirdCommand(config, ['import', subId]);
+  const checklist = subId ? ChecklistStore.load(config.configDir).get(subId) : undefined;
+
+  const changed = updateRegister(config.walksPath, {
+    ...(checklist ? { checklist } : {}),
+    ...(values.album ? { album: values.album } : {}),
+  });
+  console.log(`${changed ? 'Recorded in' : 'Already in'} ${config.walksPath}`);
+}
+
+/** Writes work/<checklist>/: `upload/` with full-size files, `manifest.json`, and sheets to approve. */
+async function packCommand(config: Config, argv: string[]): Promise<void> {
+  const [input, ...names] = argv;
+  if (!input || names.length === 0) throw new Error('Usage: plumage pack <checklist-id-or-url> <frame>...');
+  const subId = normalizeSubId(input);
+  const checklist = ChecklistStore.load(config.configDir).get(subId);
+  if (!checklist) throw new Error(`${subId} is not imported. Run: plumage walk --checklist ${subId}`);
+  const frames = packFrames(checklist, loadDatabase(config.databasePath).photos, names);
+
+  const date = checklist.obsDt.slice(0, 10);
+  const out = join(config.configDir, 'work', subId);
+  const upload = join(out, 'upload');
+  const source = sheetSource(config, date, true);
+  const library = PhotosLibrary.open(config.photosDatabase);
+  try {
+    const byUuid = new Map(library.select({ date }).map((a) => [a.uuid, a]));
+    const assets = frames.map((f) => {
+      const asset = byUuid.get(f.uuid);
+      if (!asset) throw new Error(`${f.frame} is no longer in Photos`);
+      return asset;
+    });
+
+    rmSync(out, { recursive: true, force: true });
+    mkdirSync(upload, { recursive: true });
+    mkdirSync(source.cacheDir, { recursive: true });
+    const photos = frames.map((f, i) => {
+      const original = locate(assets[i]!, source);
+      if (!original) throw new Error(`Could not get the original of ${f.frame}`);
+      const file = join(upload, `${f.species.replace(/[^A-Za-z]+/g, '-').replace(/-$/, '')}-${f.frame}${extname(original)}`);
+      copyFileSync(original, file);
+      return { ...f, file };
+    });
+    writeFileSync(join(out, 'manifest.json'), `${JSON.stringify({ subId, photos }, null, 2)}\n`, 'utf8');
+
+    const { sheets } = await renderSheets(
+      frames.map((f, i): SheetFrame => ({
+        asset: assets[i]!,
+        label: `${f.species}  ${f.frame}${f.checkId ? '  CHECK ID' : ''}`,
+        view: 'full',
+      })),
+      source,
+      join(out, 'sheet'),
+    );
+    console.log(`${photos.length} photos of ${new Set(frames.map((f) => f.species)).size} species for ${subId}`);
+    for (const sheet of sheets) console.log(`  sheet      ${sheet}`);
+    console.log(`  upload     ${upload}`);
+  } finally {
+    library.close();
+  }
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -689,6 +763,12 @@ async function main(): Promise<void> {
       break;
     case 'ebird':
       await ebirdCommand(config, rest);
+      break;
+    case 'walk':
+      await walkCommand(config, rest);
+      break;
+    case 'pack':
+      await packCommand(config, rest);
       break;
     case 'prepare':
       await prepareCommand(config, rest);

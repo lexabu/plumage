@@ -46,8 +46,9 @@ npm run plumage -- doctor
 # Rebuild the sighting database from descriptions already in your library
 npm run plumage -- rebuild-db
 
-# Import a bird walk's checklist (bare id or full URL both work)
-npm run plumage -- ebird import https://ebird.org/checklist/S000000000
+# Record a bird walk: its checklist (id or URL), its album, or both.
+# Send the missing half later and the two are joined.
+npm run plumage -- walk --checklist https://ebird.org/checklist/S000000000 --album "Spring walk"
 
 # Group a day, or every day in an album, into encounters and render sheets
 npm run plumage -- prepare --date 2026-08-23 --prefix DSC
@@ -58,6 +59,9 @@ npm run plumage -- look --date 2026-08-23 DSC00010 DSC00020@0.4,0.6,500
 
 # Write reviewed identifications back to Photos
 npm run plumage -- apply --date 2026-08-23
+
+# Gather your best tagged photos to add to the checklist
+npm run plumage -- pack S000000000 DSC00012 DSC00031
 
 # Where things stand
 npm run plumage -- status
@@ -80,6 +84,12 @@ DSC00031 | Snowy Egret (Egretta thula) | unknown | high | Yellow feet.
 common name; any other needs the scientific name too, and is flagged. Leave a
 frame out when you cannot name the bird. `apply --dry-run` shows exactly what
 would be written.
+
+`pack` refuses a frame that was not tagged against the checklist or whose
+species is not on it. It writes full-size copies to `work/<checklist>/upload/`,
+named by species, and a sheet to approve. It does not upload: eBird has a bot
+check, and photos there are public. Add them on the checklist's media page in a
+signed-in browser.
 
 Useful flags on `prepare`:
 
@@ -137,7 +147,7 @@ The repository holds code and docs. Everything identifying lives in
 |---|---|
 | `database.json` | your sightings |
 | `checklists.json` | imported checklists — submission ids reveal where you were |
-| `locations.json` | your birding locations |
+| `walks.md` | which checklist goes with which album |
 | `ebird-taxonomy.json` | cached taxonomy |
 | `work/` | manifests, contact sheets and identifications |
 
@@ -153,6 +163,7 @@ All optional. See `.env.example`.
 |---|---|
 | `PLUMAGE_CONFIG_DIR` | `~/.config/plumage` |
 | `PLUMAGE_DB_PATH` | `<config dir>/database.json` |
+| `PLUMAGE_WALKS` | `<config dir>/walks.md` |
 | `PLUMAGE_PHOTOS_LIBRARY` | `~/Pictures/Photos Library.photoslibrary` |
 | `PLUMAGE_ALBUM` | none |
 | `EBIRD_API_KEY` | none — checklist grounding is additive |

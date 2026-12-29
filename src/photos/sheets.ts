@@ -88,7 +88,7 @@ function exportOriginal(uuid: string, cacheDir: string): string | null {
 }
 
 /** A readable image for the asset, or null when its original is not available. */
-function locate(asset: PhotoAsset, source: SheetSource): string | null {
+export function locate(asset: PhotoAsset, source: SheetSource): string | null {
   const inLibrary = join(source.originalsDir, asset.directory ?? '', asset.filename);
   const cached = ['.jpg', '.jpeg', '.png'].map((e) => join(source.cacheDir, asset.uuid + e)).find((p) => existsSync(p));
   if (cached) return cached;

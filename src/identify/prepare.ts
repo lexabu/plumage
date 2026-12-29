@@ -54,7 +54,7 @@ export interface DayManifest {
 }
 
 /** eBird names some forms, as in "Rock Pigeon (Feral Pigeon)"; captions name the species. */
-const speciesOnly = (name: string): string => name.replace(/\s*\(.*\)$/, '');
+export const speciesOnly = (name: string): string => name.replace(/\s*\(.*\)$/, '');
 
 function candidatesFrom(checklists: StoredChecklist[]): CandidateSpecies[] {
   const byName = new Map<string, CandidateSpecies>();
