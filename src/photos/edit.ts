@@ -4,6 +4,7 @@
  * eBird allows; never add AI enhancement, upscaling or object removal here.
  */
 
+import { resolve } from 'node:path';
 import sharp from 'sharp';
 
 export interface Edit {
@@ -19,6 +20,8 @@ export interface Edit {
 
 /** Writes the edited photo without its metadata, so no location leaves with it. */
 export async function editPhoto(source: string, out: string, edit: Edit): Promise<void> {
+  if (resolve(source) === resolve(out)) throw new Error('Write the edit to a new file, so the original stays as it was');
+  if (!/\.jpe?g$/i.test(out)) throw new Error('The edit is a JPEG; name it .jpg or .jpeg');
   const inFrame = [edit.x, edit.y].every((v) => v >= 0 && v <= 1) && edit.width > 0 && edit.width <= 1;
   if (!inFrame) throw new Error('x, y and width are fractions of the photo, from 0 to 1');
   if (!(edit.tone >= 1 && edit.tone <= 2)) throw new Error('tone goes from 1 to 2');

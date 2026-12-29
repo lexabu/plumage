@@ -38,6 +38,9 @@ export interface StoredChecklist {
   importedAt: string;
 }
 
+/** More than one person: a group walk, whose list everyone on it shares. */
+export const isGroup = (c: StoredChecklist): boolean => (c.numObservers ?? 1) > 1;
+
 interface StoreFile {
   version: 1;
   checklists: StoredChecklist[];

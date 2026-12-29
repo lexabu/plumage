@@ -12,7 +12,7 @@ import { loadDatabase, saveDatabase, summarize, speciesCounts } from './db/datab
 import { rebuildFromAssets } from './db/rebuild.ts';
 import { EbirdClient, normalizeSubId } from './ebird/client.ts';
 import { TaxonomyCache } from './ebird/taxonomy.ts';
-import { ChecklistStore } from './ebird/store.ts';
+import { ChecklistStore, isGroup } from './ebird/store.ts';
 import { fetchChecklist, recordChecklist } from './ebird/import.ts';
 import { editPhoto } from './photos/edit.ts';
 import { packFrames, requireWalkList } from './ebird/pack.ts';
@@ -272,6 +272,7 @@ async function packCommand(config: Config, argv: string[]): Promise<void> {
   const checklist = store.get(subId);
   if (!checklist) throw new Error(`${subId} is not imported. Run: plumage walk --checklist ${subId}`);
   requireWalkList(checklist, store.onDate(checklist.obsDt.slice(0, 10)), values['own-outing']);
+  if (!isGroup(checklist)) console.log(`Note: ${subId} is a solo list. Were you on a group walk that day? Its list may not be imported.`);
   const frames = packFrames(checklist, loadDatabase(config.databasePath).photos, names);
 
   const date = checklist.obsDt.slice(0, 10);

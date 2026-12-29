@@ -24,6 +24,9 @@ test('an edit crops to shape, lifts shadows, keeps white and drops metadata', as
     assert.ok(at(20) > 75, `dark side lifted, got ${at(20)}`);
     assert.ok(at(220) >= 254, `white kept, got ${at(220)}`);
 
+    const edit = { x: 0.5, y: 0.5, width: 0.4, tone: 1 };
+    await assert.rejects(editPhoto(source, source, edit), /new file/);
+    await assert.rejects(editPhoto(source, join(dir, 'out.png'), edit), /JPEG/);
     await assert.rejects(editPhoto(source, out, { x: 2, y: 0.5, width: 0.4, tone: 1 }), /fractions/);
   } finally {
     rmSync(dir, { recursive: true, force: true });

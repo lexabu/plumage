@@ -91,7 +91,8 @@ and coordinate it would write. `apply` refuses names saved before the latest
 
 Photos belong on the checklist of the walk they were taken on. `pack` refuses a
 list saved by the Merlin app, and a solo list on a day that has a group walk;
-`--own-outing` allows the solo list when it was a separate trip.
+`--own-outing` allows the solo list when it was a separate trip. Lists imported
+before this check need one `ebird import` to be recognized as Merlin's.
 
 `pack` also refuses a frame that was not tagged against the checklist or whose
 species is not on it. It writes full-size copies, with any edits made in Photos

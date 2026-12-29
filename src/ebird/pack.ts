@@ -8,7 +8,7 @@
 import type { PhotoRecord } from '../db/types.ts';
 import { frameName } from '../identify/ids.ts';
 import { speciesOnly } from '../identify/prepare.ts';
-import type { StoredChecklist } from './store.ts';
+import { isGroup, type StoredChecklist } from './store.ts';
 
 /** eBird's limit for one species on one checklist. */
 const MAX_PER_SPECIES = 20;
@@ -35,8 +35,6 @@ export function requireWalkList(checklist: StoredChecklist, sameDay: StoredCheck
     throw new Error(`${checklist.subId} is a solo list, and that day has a group walk: ${list}. Use that one, or pass --own-outing if these photos are from a separate trip`);
   }
 }
-
-const isGroup = (c: StoredChecklist): boolean => (c.numObservers ?? 1) > 1;
 
 export function packFrames(checklist: StoredChecklist, photos: PhotoRecord[], names: string[]): PackedFrame[] {
   const rows = Map.groupBy(checklist.species.map((s) => s.commonName), speciesOnly);
