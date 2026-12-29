@@ -17,6 +17,11 @@ import { fetchChecklist, recordChecklist } from './ebird/import.ts';
 import { editPhoto } from './photos/edit.ts';
 import { packFrames, requireWalkList } from './ebird/pack.ts';
 import { updateRegister } from './ebird/walks.ts';
+import type { PhotoRecord } from './db/types.ts';
+import {
+  bySpecies, pickedUuids, picksBySpecies, planAlbums, writeAlbum,
+  PICK_ALBUM, PICK_KEYWORD, SPECIES_FOLDER,
+} from './photos/albums.ts';
 import { prepareDay, type DayManifest } from './identify/prepare.ts';
 import { applyIdentifications } from './identify/apply.ts';
 import { frameName, parseIdentifications } from './identify/ids.ts';
@@ -44,6 +49,9 @@ Usage
   plumage correct --to <species>   Fix a misidentification in Photos and the database
   plumage survey [--favorite]      List dates still needing identification
   plumage status                   Show species, photo, and location counts
+  plumage species-albums [--dry-run]
+                                   Keep one Photos album per species, in one folder
+  plumage picks                    List the photo picked for each species
   plumage albums                   List album titles in the library
   plumage doctor                   Check library access and configured credentials
 
@@ -572,6 +580,7 @@ function applyCommand(config: Config, argv: string[]): void {
   saveDatabase(config.databasePath, database);
   console.log('');
   console.log(`Updated ${config.databasePath}`);
+  refreshSpeciesAlbums(config);
 }
 
 function correctCommand(config: Config, argv: string[]): void {
@@ -644,6 +653,7 @@ function correctCommand(config: Config, argv: string[]): void {
   saveDatabase(config.databasePath, database);
   console.log('');
   console.log(`Wrote ${report.written} photo(s); updated ${config.databasePath}`);
+  refreshSpeciesAlbums(config);
 }
 
 function surveyCommand(config: Config, argv: string[]): void {
@@ -729,6 +739,64 @@ function statusCommand(config: Config): void {
       console.log(`  ${String(photos).padStart(4)}  ${name}`);
     }
   }
+}
+
+/** Tagged photos still in the library, with the library open to read albums and keywords. */
+function withTaggedPhotos<T>(config: Config, use: (library: PhotosLibrary, photos: PhotoRecord[], species: string[]) => T): T {
+  const library = PhotosLibrary.open(config.photosDatabase);
+  try {
+    const present = new Set(library.select({}).map((a) => a.uuid));
+    const { photos, species } = loadDatabase(config.databasePath);
+    return use(library, photos.filter((p) => present.has(p.uuid)), species.map((s) => s.commonName));
+  } finally {
+    library.close();
+  }
+}
+
+function speciesAlbumsCommand(config: Config, argv: string[]): void {
+  const { values } = parseArgs({
+    args: argv,
+    options: { 'dry-run': { type: 'boolean', default: false } },
+    allowPositionals: false,
+  });
+  const changes = withTaggedPhotos(config, (library, photos, species) =>
+    planAlbums(photos, species, library.albumsInFolder(SPECIES_FOLDER)));
+
+  for (const change of changes) {
+    const failures = values['dry-run'] ? [] : writeAlbum(change);
+    const verb = !change.replace ? 'add' : change.uuids.length > 0 ? 'replace' : 'delete';
+    console.log(`${verb.padEnd(7)} ${String(change.uuids.length).padStart(4)}  ${change.title}`);
+    for (const failure of failures) console.error(`  ${failure}`);
+    if (failures.length > 0) process.exitCode = 1;
+  }
+  if (process.exitCode) console.error('Some albums were not updated. Run `plumage species-albums` to try again.');
+  if (changes.length === 0) console.log(`Every album in "${SPECIES_FOLDER}" is current.`);
+  if (values['dry-run']) console.log('Dry run — nothing written.');
+}
+
+/** Brings the albums up to date after tags change, once the owner has made them. */
+function refreshSpeciesAlbums(config: Config): void {
+  const inUse = withTaggedPhotos(config, (library) => library.albumsInFolder(SPECIES_FOLDER).size > 0);
+  if (inUse) speciesAlbumsCommand(config, []);
+}
+
+function picksCommand(config: Config): void {
+  withTaggedPhotos(config, (library, photos) => {
+    const picked = pickedUuids(library);
+    const picks = picksBySpecies(photos, picked);
+    for (const [name, group] of picks) {
+      for (const { originalFilename, uuid } of group) console.log(`${name} | ${originalFilename} | ${uuid}`);
+    }
+
+    console.log('');
+    console.log(`${picks.size} of ${bySpecies(photos).size} species have a pick.`);
+    const several = [...picks].filter(([, group]) => group.length > 1).map(([name]) => name);
+    if (several.length > 0) console.log(`More than one pick: ${several.join(', ')}`);
+    const tagged = new Set(photos.map((p) => p.uuid));
+    const untagged = [...picked].filter((uuid) => !tagged.has(uuid));
+    if (untagged.length > 0) console.log(`Picked but not tagged with a species: ${untagged.join(', ')}`);
+    if (picked.size === 0) console.log(`Add the keyword "${PICK_KEYWORD}", or add photos to the album "${PICK_ALBUM}".`);
+  });
 }
 
 function albumsCommand(config: Config): void {
@@ -824,6 +892,12 @@ async function main(): Promise<void> {
       break;
     case 'status':
       statusCommand(config);
+      break;
+    case 'species-albums':
+      speciesAlbumsCommand(config, rest);
+      break;
+    case 'picks':
+      picksCommand(config);
       break;
     case 'albums':
       albumsCommand(config);

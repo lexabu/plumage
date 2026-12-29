@@ -66,6 +66,10 @@ npm run plumage -- pack S000000000 DSC00012 DSC00031
 # Crop to 30% of the frame around the bird, and lift the shadows
 npm run plumage -- edit in.jpeg out.jpeg 0.5,0.4,0.3 --tone 1.2
 
+# One Photos album per species, then see which photo you picked for each
+npm run plumage -- species-albums
+npm run plumage -- picks
+
 # Where things stand
 npm run plumage -- status
 ```
@@ -100,6 +104,14 @@ and without the captions, to `work/<checklist>/upload/`,
 named by species, and a sheet to approve. It does not upload: eBird has a bot
 check, and photos there are public. Add them on the checklist's media page in a
 signed-in browser.
+
+`species-albums` fills a `Bird Species` folder in Photos with one album per
+species. The folder is Plumage's: a photo tagged as another bird leaves an album
+named for this one, and untagged photos you add stay. After that, `apply` and `correct` keep it current. They are ordinary
+albums: Photos cannot create smart albums from a script, and smart albums do not
+sync to iPhone. To pick the best photo of a bird, give it the keyword
+`Website Pick`, or on iPhone add it to the `Website Picks` album in that folder.
+`picks` lists them and names any bird with more than one.
 
 Useful flags on `prepare`:
 

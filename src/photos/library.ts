@@ -298,6 +298,60 @@ export class PhotosLibrary {
     return rows.map(toAsset);
   }
 
+  /** UUIDs in each album directly inside a folder, by album title. */
+  albumsInFolder(folder: string): Map<string, Set<string>> {
+    const albums = this.#db
+      .prepare(
+        `SELECT B.Z_PK AS pk, B.ZTITLE AS title FROM ZGENERICALBUM B
+         JOIN ZGENERICALBUM F ON F.Z_PK = B.ZPARENTFOLDER
+         WHERE F.ZTITLE = ? AND F.ZTRASHEDSTATE = 0 AND B.ZTRASHEDSTATE = 0 AND B.ZTITLE IS NOT NULL`,
+      )
+      .all(folder) as unknown as { pk: number; title: string }[];
+
+    const join = this.#albumJoin();
+    if (!join) throw new Error('Could not locate the album join table.');
+    const members = this.#db.prepare(
+      `SELECT A.ZUUID AS uuid FROM ${join.table} J JOIN ZASSET A ON A.Z_PK = J.${join.assetCol}
+       WHERE J.${join.albumCol} = ? AND A.ZTRASHEDSTATE = 0`,
+    );
+    return new Map(
+      albums.map(({ pk, title }) => [
+        title,
+        new Set((members.all(pk) as unknown as { uuid: string }[]).map((r) => r.uuid)),
+      ]),
+    );
+  }
+
+  /** UUIDs of photos carrying a keyword. Its join table is version-numbered, like the album one. */
+  withKeyword(keyword: string): Set<string> {
+    const tables = this.#db
+      .prepare(
+        `SELECT name FROM sqlite_master
+         WHERE type='table' AND name LIKE 'Z\\_%KEYWORDS' ESCAPE '\\'`,
+      )
+      .all() as unknown as { name: string }[];
+
+    for (const { name } of tables) {
+      const columns = this.#db
+        .prepare(`PRAGMA table_info('${name}')`)
+        .all() as unknown as { name: string }[];
+      const attributesCol = columns.find((c) => /ASSETATTRIBUTES$/.test(c.name))?.name;
+      const keywordCol = columns.find((c) => /KEYWORDS$/.test(c.name))?.name;
+      if (!attributesCol || !keywordCol) continue;
+      const rows = this.#db
+        .prepare(
+          `SELECT A.ZUUID AS uuid FROM ${name} J
+           JOIN ZKEYWORD K ON K.Z_PK = J.${keywordCol}
+           JOIN ZADDITIONALASSETATTRIBUTES AA ON AA.Z_PK = J.${attributesCol}
+           JOIN ZASSET A ON A.Z_PK = AA.ZASSET
+           WHERE K.ZTITLE = ? COLLATE NOCASE AND A.ZTRASHEDSTATE = 0`,
+        )
+        .all(keyword) as unknown as { uuid: string }[];
+      return new Set(rows.map((r) => r.uuid));
+    }
+    throw new Error('Could not locate the keyword join table.');
+  }
+
   albumTitles(): string[] {
     const rows = this.#db
       .prepare(
