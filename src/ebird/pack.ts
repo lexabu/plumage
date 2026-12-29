@@ -8,6 +8,7 @@
 import type { PhotoRecord } from '../db/types.ts';
 import { frameName } from '../identify/ids.ts';
 import { speciesOnly } from '../identify/prepare.ts';
+import type { PostedPhoto } from './posted.ts';
 import { isGroup, type StoredChecklist } from './store.ts';
 
 /** eBird's limit for one species on one checklist. */
@@ -57,19 +58,22 @@ export function findFrames(checklist: StoredChecklist, photos: PhotoRecord[], na
   return [...found.values()].sort((a, b) => a.species.localeCompare(b.species) || a.frame.localeCompare(b.frame));
 }
 
-/** Splits the named photos into those to upload and those already on eBird. `posted` maps a photo UUID to its checklist. */
+/** Splits the named photos into those to upload and those already on eBird, on any checklist. */
 export function packFrames(
   checklist: StoredChecklist,
   photos: PhotoRecord[],
   names: string[],
-  posted: Map<string, string>,
-): { frames: PackedFrame[]; alreadyPosted: PackedFrame[] } {
-  const { frames = [], alreadyPosted = [] } = Object.groupBy(
-    findFrames(checklist, photos, names),
-    (f) => (posted.has(f.uuid) ? 'alreadyPosted' : 'frames'),
-  );
+  posted: PostedPhoto[],
+): { frames: PackedFrame[]; alreadyPosted: (PackedFrame & { postedTo: string })[] } {
+  const frames: PackedFrame[] = [];
+  const alreadyPosted: (PackedFrame & { postedTo: string })[] = [];
+  for (const frame of findFrames(checklist, photos, names)) {
+    const there = posted.find((p) => p.uuid === frame.uuid);
+    if (there) alreadyPosted.push({ ...frame, postedTo: there.subId });
+    else frames.push(frame);
+  }
   for (const [species, added] of Map.groupBy(frames, (f) => f.species)) {
-    const there = (checklist.posted ?? []).filter((p) => p.species === species).length;
+    const there = posted.filter((p) => p.subId === checklist.subId && p.species === species).length;
     if (there + added.length > MAX_PER_SPECIES) {
       throw new Error(`${added.length} photos of ${species}, with ${there} already posted; eBird takes ${MAX_PER_SPECIES}`);
     }

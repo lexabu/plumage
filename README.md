@@ -109,8 +109,8 @@ check, and photos there are public. Add them on the checklist's media page in a
 signed-in browser.
 
 Once the checklist's live page shows them, `posted` records each photo, its
-species and the time in `checklists.json`. `pack` then leaves those photos out
-and says how many. Photos are matched by their Photos UUID, since file names
+species and the time in `posted-photos.jsonl`. `pack` then leaves those photos
+out and says how many. `posted` needs the checklist the photo is tagged for. Photos are matched by their Photos UUID, since file names
 repeat. When two photos on a checklist share a name, or one has none, give
 `pack` and `posted` the UUID in place of the frame. For photos you checked
 earlier, use `--read-back 2026-08-23`.
@@ -178,7 +178,8 @@ The repository holds code and docs. Everything identifying lives in
 | | |
 |---|---|
 | `database.json` | your sightings |
-| `checklists.json` | imported checklists and the photos posted to each — submission ids reveal where you were |
+| `checklists.json` | imported checklists — submission ids reveal where you were |
+| `posted-photos.jsonl` | photos already on eBird, one per line, only ever added to; nothing can rebuild it |
 | `walks.md` | which checklist goes with which album, in a table between two `plumage:walks` markers |
 | `ebird-taxonomy.json` | cached taxonomy |
 | `work/` | manifests, contact sheets and identifications |
