@@ -2,12 +2,12 @@
 /** Plumage command line entry point. */
 
 import { parseArgs } from 'node:util';
-import { copyFileSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync, readFileSync } from 'node:fs';
-import { extname, join, dirname } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync, readFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 
 import { loadConfig, type Config } from './config/config.ts';
 import { PhotosLibrary } from './photos/library.ts';
-import { locate, renderSheets, type Region, type SheetFrame, type SheetSource } from './photos/sheets.ts';
+import { copyWithoutCaption, exportPhoto, renderSheets, type Region, type SheetFrame, type SheetSource } from './photos/sheets.ts';
 import { loadDatabase, saveDatabase, summarize, speciesCounts } from './db/database.ts';
 import { rebuildFromAssets } from './db/rebuild.ts';
 import { EbirdClient, normalizeSubId } from './ebird/client.ts';
@@ -270,48 +270,39 @@ async function packCommand(config: Config, argv: string[]): Promise<void> {
 
   const date = checklist.obsDt.slice(0, 10);
   const out = join(config.configDir, 'work', subId);
-  const upload = join(out, 'upload');
-  const source = sheetSource(config, date, true);
+  mkdirSync(join(config.configDir, 'work'), { recursive: true });
+  // Built aside and swapped in whole, so a failed run never mixes with the last one.
+  const staging = mkdtempSync(join(config.configDir, 'work', '.pack-'));
   const library = PhotosLibrary.open(config.photosDatabase);
   try {
     const byUuid = new Map(library.select({ date }).map((a) => [a.uuid, a]));
-    const assets = frames.map((f) => {
+    const raw = join(staging, 'raw');
+    mkdirSync(raw);
+    mkdirSync(join(staging, 'upload'));
+    const photos = [];
+    const tiles: SheetFrame[] = [];
+    for (const f of frames) {
       const asset = byUuid.get(f.uuid);
       if (!asset) throw new Error(`${f.frame} is no longer in Photos`);
-      return asset;
-    });
-
-    mkdirSync(source.cacheDir, { recursive: true });
-    const originals = frames.map((f, i) => {
-      const original = locate(assets[i]!, source);
-      if (!original) throw new Error(`Could not get the original of ${f.frame}`);
-      return original;
-    });
+      const exported = exportPhoto(f.uuid, raw, 'edited');
+      if (!exported) throw new Error(`Photos could not export ${f.frame}; the last pack is unchanged and may be out of date`);
+      const file = join('upload', `${f.species.replace(/[^A-Za-z]+/g, '-').replace(/-$/, '')}-${f.frame}.jpeg`);
+      await copyWithoutCaption(exported, join(staging, file));
+      photos.push({ ...f, file: join(out, file) });
+      tiles.push({ asset, label: `${f.species}  ${f.frame}${f.checkId ? '  CHECK ID' : ''}`, view: 'full', path: join(staging, file) });
+    }
+    rmSync(raw, { recursive: true });
+    writeFileSync(join(staging, 'manifest.json'), `${JSON.stringify({ subId, photos }, null, 2)}\n`, 'utf8');
+    const { sheets } = await renderSheets(tiles, sheetSource(config, date, false), join(staging, 'sheet'));
 
     rmSync(out, { recursive: true, force: true });
-    mkdirSync(upload, { recursive: true });
-    const photos = frames.map((f, i) => {
-      const original = originals[i]!;
-      const file = join(upload, `${f.species.replace(/[^A-Za-z]+/g, '-').replace(/-$/, '')}-${f.frame}${extname(original)}`);
-      copyFileSync(original, file);
-      return { ...f, file };
-    });
-    writeFileSync(join(out, 'manifest.json'), `${JSON.stringify({ subId, photos }, null, 2)}\n`, 'utf8');
-
-    const { sheets } = await renderSheets(
-      frames.map((f, i): SheetFrame => ({
-        asset: assets[i]!,
-        label: `${f.species}  ${f.frame}${f.checkId ? '  CHECK ID' : ''}`,
-        view: 'full',
-      })),
-      source,
-      join(out, 'sheet'),
-    );
+    renameSync(staging, out);
     console.log(`${photos.length} photos of ${new Set(frames.map((f) => f.species)).size} species for ${subId}`);
-    for (const sheet of sheets) console.log(`  sheet      ${sheet}`);
-    console.log(`  upload     ${upload}`);
+    for (const sheet of sheets) console.log(`  sheet      ${join(out, basename(sheet))}`);
+    console.log(`  upload     ${join(out, 'upload')}`);
   } finally {
     library.close();
+    rmSync(staging, { recursive: true, force: true });
   }
 }
 

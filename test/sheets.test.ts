@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 
 import { focusPoint } from '../src/photos/focus.ts';
 import type { PhotoAsset } from '../src/photos/library.ts';
-import { renderSheets, type SheetFrame } from '../src/photos/sheets.ts';
+import { copyWithoutCaption, renderSheets, type SheetFrame } from '../src/photos/sheets.ts';
 
 /** A little-endian TIFF directory with one entry whose value sits at `value`. */
 function directory(tag: number, type: number, count: number, value: number): Buffer {
@@ -75,10 +75,25 @@ test('a focus tile centers on the bird; missing originals are reported', async (
     const { sheets, missing } = await renderSheets(frames, source, join(dir, 'sheet'));
 
     assert.deepEqual(missing.map((m) => m.uuid), ['B']);
+    const given = await renderSheets([{ asset: asset('B'), label: 'B', view: 'full', path: join(dir, 'A.jpeg') }], source, join(dir, 'given'));
+    assert.deepEqual([given.sheets.length, given.missing.length], [1, 0]);
     assert.equal(sheets.length, 1);
     // Tile center, below the label strip.
     const { data } = await sharp(sheets[0]!).extract({ left: 245, top: 221, width: 10, height: 10 }).raw().toBuffer({ resolveWithObject: true });
     assert.ok(data[0]! > 200 && data[2]! < 60, `expected red at the center, got ${data[0]},${data[1]},${data[2]}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a copy drops the caption and keeps the camera data', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'plumage-test-'));
+  try {
+    const from = join(dir, 'from.jpeg');
+    await sharp(await photo()).withExif({ IFD0: { ImageDescription: 'private note', Make: 'SONY' } }).jpeg().toFile(from);
+    await copyWithoutCaption(from, join(dir, 'to.jpeg'));
+    const text = readFileSync(join(dir, 'to.jpeg'), 'latin1');
+    assert.deepEqual([text.includes('private note'), text.includes('SONY')], [false, true]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
