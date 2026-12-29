@@ -15,7 +15,9 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
-import { join } from 'node:path';
+
+import { loadConfig } from '../src/config/config.ts';
+import { readWalks } from '../src/ebird/walks.ts';
 
 interface Finding {
   file: string;
@@ -71,8 +73,12 @@ function personalTerms(): Map<string, string> {
   add(userInfo().username, 'local username');
   add(homedir(), 'home directory');
 
-  const configDir = process.env.PLUMAGE_CONFIG_DIR ?? join(homedir(), '.config', 'plumage');
-  const dbPath = process.env.PLUMAGE_DB_PATH ?? join(configDir, 'database.json');
+  const { databasePath: dbPath, walksPath } = loadConfig();
+  if (existsSync(walksPath)) {
+    for (const { album } of readWalks(readFileSync(walksPath, 'utf8'))) {
+      if (album) add(album, 'album from your walks');
+    }
+  }
 
   if (existsSync(dbPath)) {
     try {

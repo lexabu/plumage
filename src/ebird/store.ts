@@ -6,8 +6,10 @@
  * in the repository.
  */
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { replaceFile } from '../files.ts';
 
 /** A checklist reduced to what identification actually needs. */
 export interface StoredChecklist {
@@ -80,9 +82,8 @@ export class ChecklistStore {
   }
 
   save(): void {
-    mkdirSync(dirname(this.#path), { recursive: true });
     const file: StoreFile = { version: 1, checklists: this.all() };
-    writeFileSync(this.#path, `${JSON.stringify(file, null, 2)}\n`, 'utf8');
+    replaceFile(this.#path, `${JSON.stringify(file, null, 2)}\n`);
   }
 
   get path(): string {

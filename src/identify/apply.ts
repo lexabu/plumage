@@ -18,14 +18,11 @@ import type { Confidence, Database, PhotoRecord, Sex } from '../db/types.ts';
 export interface Identification {
   cluster: number;
   /**
-   * Specific frames this identification covers, when the cluster holds more
-   * than one species. Clustering is on capture time alone, so a burst can drift
-   * onto a second bird; listing uuids splits the cluster instead of applying
-   * one name to all of it. Omit to cover every frame in the cluster.
+   * The frames this covers. Clustering is on capture time alone, so a burst can
+   * drift onto a second bird and one cluster can carry several identifications.
    */
-  uuids?: string[];
-  /** Null when the bird could not be identified; the cluster is then skipped. */
-  commonName: string | null;
+  uuids: string[];
+  commonName: string;
   scientificName: string | null;
   sex: Sex;
   qualifierRaw: string | null;
@@ -34,19 +31,16 @@ export interface Identification {
   onChecklist: boolean | null;
   notes: string[];
   conservationStatus?: string | null;
-  /** Free text explaining an uncertain call; appended to the notes. */
-  review?: string;
 }
 
 export interface ApplyReport {
   clustersApplied: number;
-  clustersSkipped: number;
+  /** What was, or in a dry run would be, sent to Photos. */
+  writes: PhotoWrite[];
   photosWritten: number;
   failures: { uuid: string; message: string }[];
   /** Identifications not on the covering checklist — worth a second look. */
   offChecklist: string[];
-  /** Clusters left unidentified. */
-  unidentified: number[];
 }
 
 function findCluster(
@@ -54,31 +48,6 @@ function findCluster(
   index: number,
 ): PreparedCluster | undefined {
   return manifest.clusters.find((c) => c.index === index);
-}
-
-/**
- * Builds the description text for a photo.
- *
- * An uncertainty note is folded into the visible description rather than kept
- * only in the database, so the caveat travels with the photo instead of living
- * somewhere the viewer will not look.
- */
-function describe(
-  identification: Identification,
-  locationName: string | null,
-): string {
-  const notes = [...identification.notes];
-  if (identification.review) notes.push(`Uncertain: ${identification.review}`);
-
-  return renderDescription({
-    commonName: identification.commonName!,
-    scientificName: identification.scientificName,
-    qualifierRaw: identification.qualifierRaw,
-    sex: identification.sex,
-    locationName,
-    notes,
-    conservationStatus: identification.conservationStatus ?? null,
-  });
 }
 
 export function applyIdentifications(
@@ -89,31 +58,30 @@ export function applyIdentifications(
 ): ApplyReport {
   const report: ApplyReport = {
     clustersApplied: 0,
-    clustersSkipped: 0,
+    writes: [],
     photosWritten: 0,
     failures: [],
     offChecklist: [],
-    unidentified: [],
   };
 
-  const writes: PhotoWrite[] = [];
+  const { writes } = report;
   const pending: PhotoRecord[] = [];
 
   for (const identification of identifications) {
     const cluster = findCluster(manifest, identification.cluster);
-    if (!cluster) {
-      report.clustersSkipped += 1;
-      continue;
-    }
+    if (!cluster) throw new Error(`No encounter #${identification.cluster} on ${manifest.date}`);
 
-    if (!identification.commonName) {
-      report.unidentified.push(identification.cluster);
-      report.clustersSkipped += 1;
-      continue;
-    }
-
-    const locationName = cluster.locationName ?? manifest.locationName;
-    const description = describe(identification, locationName);
+    // Only the encounter's own place: another outing that day says nothing about it.
+    const { locationName, gps } = cluster;
+    const description = renderDescription({
+      commonName: identification.commonName,
+      scientificName: identification.scientificName,
+      qualifierRaw: identification.qualifierRaw,
+      sex: identification.sex,
+      locationName,
+      notes: identification.notes,
+      conservationStatus: identification.conservationStatus ?? null,
+    });
 
     if (identification.onChecklist === false) {
       report.offChecklist.push(
@@ -123,13 +91,7 @@ export function applyIdentifications(
 
     const location = locationName
       ? upsertLocation(database, locationName, {
-          ...(manifest.latitude !== null && manifest.longitude !== null
-            ? {
-                latitude: manifest.latitude,
-                longitude: manifest.longitude,
-                source: 'ebird-hotspot' as const,
-              }
-            : {}),
+          ...(gps ? { ...gps, source: cluster.ebirdSubId ? ('ebird-hotspot' as const) : ('user' as const) } : {}),
         })
       : null;
 
@@ -138,9 +100,8 @@ export function applyIdentifications(
       conservationStatus: identification.conservationStatus ?? null,
     });
 
-    // The identification covers the whole cluster unless it names frames.
-    const targets = identification.uuids ?? cluster.allUuids;
-    const unknown = targets.filter((u) => !cluster.allUuids.includes(u));
+    const frames = new Map(cluster.frames.map((f) => [f.uuid, f]));
+    const unknown = identification.uuids.filter((u) => !frames.has(u));
     if (unknown.length > 0) {
       throw new Error(
         `Identification for cluster ${identification.cluster} names ` +
@@ -148,21 +109,19 @@ export function applyIdentifications(
       );
     }
 
-    for (const uuid of targets) {
-      const sample = cluster.samples.find((s) => s.uuid === uuid);
+    for (const uuid of identification.uuids) {
+      const frame = frames.get(uuid)!;
 
       writes.push({
         uuid,
         description,
-        ...(manifest.latitude !== null && manifest.longitude !== null
-          ? { latitude: manifest.latitude, longitude: manifest.longitude }
-          : {}),
+        ...(gps ?? {}),
       });
 
       pending.push({
         uuid,
-        originalFilename: sample?.originalFilename ?? null,
-        takenAt: sample?.takenAt ?? cluster.startedAt,
+        originalFilename: frame.originalFilename,
+        takenAt: frame.takenAt,
         commonName: identification.commonName,
         scientificName: identification.scientificName,
         sex: identification.sex,
@@ -174,9 +133,7 @@ export function applyIdentifications(
         sightingId: null,
         ...(cluster.ebirdSubId ? { ebirdSubId: cluster.ebirdSubId } : {}),
         ...(identification.onChecklist === false ? { offChecklist: true } : {}),
-        ...(manifest.latitude !== null && manifest.longitude !== null
-          ? { gps: { latitude: manifest.latitude, longitude: manifest.longitude } }
-          : {}),
+        ...(gps ? { gps } : {}),
       });
     }
 
