@@ -86,6 +86,7 @@ export function recordWalk(text: string, entry: { checklist?: StoredChecklist; a
   const { checklist } = entry;
   const album = entry.album?.trim();
   if (!checklist && !album) throw new Error('Name a checklist, an album, or both');
+  if (album?.includes('\n')) throw new Error('An album name is one line');
 
   const { before, table, after } = split(text);
   let walks = parseTable(table);

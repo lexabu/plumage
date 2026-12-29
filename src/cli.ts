@@ -379,6 +379,8 @@ async function prepareCommand(config: Config, argv: string[]): Promise<void> {
     for (const [date, dayAssets] of days) {
       const manifest = prepareDay(date, dayAssets, store, values.gap ? Number(values.gap) : undefined);
       mkdirSync(join(config.configDir, 'work', date), { recursive: true });
+      // Gone until the new sheets are done, so new sheets never sit beside an old manifest.
+      rmSync(manifestFile(config, date), { force: true });
 
       const byUuid = new Map(dayAssets.map((a) => [a.uuid, a]));
       const { sheets, missing } = await renderSheets(
@@ -485,7 +487,7 @@ function applyCommand(config: Config, argv: string[]): void {
   const idsPath = values.ids ?? join(config.configDir, 'work', `${date}-ids.txt`);
   if (!existsSync(idsPath)) throw new Error(`No identifications at ${idsPath}`);
   // Preparing again can renumber encounters and add frames nobody looked at.
-  if (statSync(idsPath).mtimeMs < statSync(manifestPath).mtimeMs) {
+  if (statSync(idsPath).mtimeMs <= statSync(manifestPath).mtimeMs) {
     throw new Error(`${idsPath} is older than the sheets. Check it against the new sheets, then save it again.`);
   }
   const { identifications, untagged } = parseIdentifications(readFileSync(idsPath, 'utf8'), manifest);
@@ -495,12 +497,17 @@ function applyCommand(config: Config, argv: string[]): void {
   // photos is a measurement, while the name of the park would be a guess, so
   // --no-location with --lat/--lon writes the one and omits the other.
   if ((values.lat === undefined) !== (values.lon === undefined)) throw new Error('Pass --lat and --lon together');
-  const gps = values.lat === undefined ? null : { latitude: Number(values.lat), longitude: Number(values.lon) };
+  const degrees = (text: string | undefined) => (text?.trim() ? Number(text) : Number.NaN);
+  const gps = values.lat === undefined ? null : { latitude: degrees(values.lat), longitude: degrees(values.lon) };
   if (gps && !(Math.abs(gps.latitude) <= 90 && Math.abs(gps.longitude) <= 180)) {
     throw new Error('--lat and --lon must be coordinates in degrees');
   }
   const named = new Set(identifications.map((i) => i.cluster));
-  for (const cluster of manifest.clusters.filter((c) => c.ebirdSubId === null)) {
+  const outside = manifest.clusters.filter((c) => c.ebirdSubId === null);
+  if ((values.location || gps) && !outside.some((c) => named.has(c.index))) {
+    throw new Error('Every encounter named here has its place from a checklist; drop --location, --lat and --lon');
+  }
+  for (const cluster of outside) {
     cluster.locationName = values.location ?? null;
     cluster.gps = gps;
     // Refusing to guess is a valid outcome: inventing a plausible nearby park

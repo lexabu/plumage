@@ -41,6 +41,7 @@ test('either half can come first and ends as one row', () => {
 test('a checklist is not quietly moved to another album', () => {
   const linked = recordWalk('', { checklist, album: 'Winter' });
   assert.throws(() => recordWalk(linked, { checklist, album: 'Spring' }), /already linked/);
+  assert.throws(() => recordWalk('', { album: 'Two\nlines' }), /one line/);
 });
 
 test('text around the table survives, even other tables and examples of this one', () => {

@@ -73,8 +73,6 @@ export function prepareDay(
   store: ChecklistStore,
   gapSeconds?: number,
 ): DayManifest {
-  const clusters = clusterByTime(assets, gapSeconds);
-
   const dayChecklists = store.onDate(date);
   const windows: ChecklistWindow[] = dayChecklists.map((checklist) =>
     toWindow({
@@ -88,14 +86,18 @@ export function prepareDay(
     }),
   );
 
-  const prepared = clusters.map((cluster): PreparedCluster => {
-    // Match on the cluster's start; a cluster is short enough that any frame in
-    // it lands in the same window.
-    const match = matchPhoto(cluster.startedAt, windows);
-    const checklist = match ? store.get(match.window.subId) : undefined;
+  // Split by checklist first: a burst can run across the line between two walks,
+  // and each photo takes its place from its own.
+  const byChecklist = Map.groupBy(assets, (a) => matchPhoto(a.takenAt, windows)?.window.subId);
+  const encounters = [...byChecklist]
+    .flatMap(([subId, group]) => clusterByTime(group, gapSeconds).map((cluster) => ({ subId, cluster })))
+    .sort((a, b) => a.cluster.startedAt.localeCompare(b.cluster.startedAt));
+
+  const prepared = encounters.map(({ subId, cluster }, i): PreparedCluster => {
+    const checklist = subId ? store.get(subId) : undefined;
 
     return {
-      index: cluster.index,
+      index: i + 1,
       startedAt: cluster.startedAt,
       endedAt: cluster.endedAt,
       frames: cluster.assets.map(({ uuid, originalFilename, takenAt }) => ({

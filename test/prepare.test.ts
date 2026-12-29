@@ -38,3 +38,25 @@ test('a form on the checklist becomes its species, and every frame is listed', (
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a burst across two checklists takes each place from its own', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'plumage-test-'));
+  try {
+    const store = ChecklistStore.load(dir);
+    const walk = (subId: string, locationName: string, latitude: number, obsDt: string) =>
+      store.put({ subId, locId: 'L00000', locationName, latitude, longitude: 0, obsDt, durationHrs: 1, importedAt: '', species: [] });
+    walk('S00000000', 'North', 1, '2020-01-01 09:00');
+    walk('S000000000', 'South', 2, '2020-01-01 10:00');
+    const asset = (uuid: string, time: string) => ({
+      uuid, filename: '', directory: null, originalFilename: null, takenAt: `2020-01-01 ${time}`,
+      latitude: null, longitude: null, description: null, favorite: false,
+    });
+    const day = prepareDay('2020-01-01', [asset('a', '09:59:40'), asset('b', '10:00:25')], store);
+    assert.deepEqual(
+      day.clusters.map((c) => [c.index, c.frames.map((f) => f.uuid).join(), c.locationName, c.gps?.latitude]),
+      [[1, 'a', 'North', 1], [2, 'b', 'South', 2]],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
