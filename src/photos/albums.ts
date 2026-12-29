@@ -10,7 +10,6 @@ import { execFileSync } from 'node:child_process';
 import type { PhotoRecord } from '../db/types.ts';
 import { speciesOnly } from '../identify/prepare.ts';
 import type { PhotosLibrary } from './library.ts';
-import type { WriteResult } from './write.ts';
 
 export const SPECIES_FOLDER = 'Bird Species';
 /** The keyword that marks a pick. Photos on iPhone has no keywords, so an album does the same job. */
@@ -19,16 +18,10 @@ export const PICK_ALBUM = 'Website Picks';
 
 export interface AlbumChange {
   title: string;
-  /** Photos to add; when rebuilding, every photo the album should hold. */
+  /** Photos to add; when replacing, every photo the album should hold. None deletes it. */
   uuids: string[];
-  /** Photos can add to an album but not remove from it, so a stale album is made again. */
-  rebuild: boolean;
-}
-
-export interface AlbumPlan {
-  changes: AlbumChange[];
-  /** Albums in the folder that match no tagged species. Left for the owner to delete. */
-  unmatched: string[];
+  /** Photos can add to an album but not remove from it, so one holding a wrong bird is replaced. */
+  replace: boolean;
 }
 
 export function bySpecies(photos: PhotoRecord[]): Map<string, PhotoRecord[]> {
@@ -42,21 +35,24 @@ export function bySpecies(photos: PhotoRecord[]): Map<string, PhotoRecord[]> {
   return new Map([...groups].sort(([a], [b]) => a.localeCompare(b)));
 }
 
-export function planAlbums(photos: PhotoRecord[], existing: Map<string, Set<string>>): AlbumPlan {
+/**
+ * Only albums named for a known species are touched. A photo leaves one when it
+ * is tagged as another bird; an untagged photo the owner added stays.
+ */
+export function planAlbums(photos: PhotoRecord[], knownSpecies: string[], existing: Map<string, Set<string>>): AlbumChange[] {
   const changes: AlbumChange[] = [];
   const species = bySpecies(photos);
-  for (const [title, group] of species) {
-    const wanted = group.map((p) => p.uuid);
+  const tagged = new Map(photos.map((p) => [p.uuid, speciesOnly(p.commonName)]));
+  for (const title of new Set([...species.keys(), ...knownSpecies.map(speciesOnly)])) {
+    const wanted = (species.get(title) ?? []).map((p) => p.uuid);
     const current = existing.get(title) ?? new Set<string>();
-    const rebuild = [...current].some((uuid) => !wanted.includes(uuid));
-    const uuids = rebuild ? wanted : wanted.filter((uuid) => !current.has(uuid));
-    if (uuids.length > 0) changes.push({ title, uuids, rebuild });
+    const kept = [...current].filter((uuid) => (tagged.get(uuid) ?? title) === title);
+    const replace = kept.length < current.size;
+    const uuids = replace ? [...new Set([...kept, ...wanted])] : wanted.filter((uuid) => !current.has(uuid));
+    if (replace || uuids.length > 0) changes.push({ title, uuids, replace });
   }
-  if (!existing.has(PICK_ALBUM)) changes.push({ title: PICK_ALBUM, uuids: [], rebuild: false });
-  return {
-    changes,
-    unmatched: [...existing.keys()].filter((title) => title !== PICK_ALBUM && !species.has(title)),
-  };
+  if (!existing.has(PICK_ALBUM)) changes.push({ title: PICK_ALBUM, uuids: [], replace: false });
+  return changes;
 }
 
 /** Species with at least one picked photo. More than one means the owner still has to choose. */
@@ -69,18 +65,32 @@ export function pickedUuids(library: PhotosLibrary): Set<string> {
   return new Set([...library.withKeyword(PICK_KEYWORD), ...album]);
 }
 
-/** argv: folder, album, "rebuild" or "", then UUIDs. Returns one `uuid<TAB>message` line per failure. */
+/**
+ * argv: folder, album, "replace" or "", then UUIDs. Returns one `uuid<TAB>message`
+ * line per failure. A replacement is filled before the old album goes, and is
+ * dropped instead if any photo fails, so a failure never costs an album.
+ */
 const SCRIPT = `
 on run argv
   set folderName to item 1 of argv
   set albumName to item 2 of argv
+  set replacing to (item 3 of argv) is "replace"
   set failures to ""
   tell application "Photos"
     if not (exists folder folderName) then make new folder named folderName
     set f to folder folderName
-    if (item 3 of argv) is "rebuild" and (exists album albumName of f) then delete album albumName of f
-    if not (exists album albumName of f) then make new album named albumName at f
-    set target to album albumName of f
+    set oldId to ""
+    if exists album albumName of f then set oldId to id of album albumName of f
+    if replacing and (count of argv) is 3 then
+      if oldId is not "" then delete album id oldId of f
+      return ""
+    end if
+    if replacing or oldId is "" then
+      set targetId to id of (make new album named albumName at f)
+    else
+      set targetId to oldId
+    end if
+    set target to album id targetId of f
     repeat with i from 4 to (count of argv)
       set assetId to item i of argv
       try
@@ -89,22 +99,28 @@ on run argv
         set failures to failures & assetId & tab & message & linefeed
       end try
     end repeat
+    if replacing and oldId is not "" then
+      if failures is "" then
+        delete album id oldId of f
+      else
+        delete target
+      end if
+    end if
   end tell
   return failures
 end run
 `;
 
-export function writeAlbum(change: AlbumChange): WriteResult['failures'] {
-  const output = execFileSync(
-    '/usr/bin/osascript',
-    ['-e', SCRIPT, SPECIES_FOLDER, change.title, change.rebuild ? 'rebuild' : '', ...change.uuids],
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 + 2_000 * change.uuids.length },
-  );
-  return output
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => {
-      const [uuid = '', message = ''] = line.split('\t');
-      return { uuid, message };
-    });
+/** One message per photo, or for the album itself, that Photos refused. */
+export function writeAlbum(change: AlbumChange): string[] {
+  try {
+    const output = execFileSync(
+      '/usr/bin/osascript',
+      ['-e', SCRIPT, SPECIES_FOLDER, change.title, change.replace ? 'replace' : '', ...change.uuids],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 + 2_000 * change.uuids.length },
+    );
+    return output.split('\n').filter(Boolean).map((line) => line.replace('\t', ': '));
+  } catch (error) {
+    return [(error as { stderr?: string }).stderr?.trim() || (error as Error).message];
+  }
 }

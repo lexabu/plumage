@@ -742,11 +742,12 @@ function statusCommand(config: Config): void {
 }
 
 /** Tagged photos still in the library, with the library open to read albums and keywords. */
-function withTaggedPhotos<T>(config: Config, use: (library: PhotosLibrary, photos: PhotoRecord[]) => T): T {
+function withTaggedPhotos<T>(config: Config, use: (library: PhotosLibrary, photos: PhotoRecord[], species: string[]) => T): T {
   const library = PhotosLibrary.open(config.photosDatabase);
   try {
     const present = new Set(library.select({}).map((a) => a.uuid));
-    return use(library, loadDatabase(config.databasePath).photos.filter((p) => present.has(p.uuid)));
+    const { photos, species } = loadDatabase(config.databasePath);
+    return use(library, photos.filter((p) => present.has(p.uuid)), species.map((s) => s.commonName));
   } finally {
     library.close();
   }
@@ -758,17 +759,18 @@ function speciesAlbumsCommand(config: Config, argv: string[]): void {
     options: { 'dry-run': { type: 'boolean', default: false } },
     allowPositionals: false,
   });
-  const plan = withTaggedPhotos(config, (library, photos) =>
-    planAlbums(photos, library.albumsInFolder(SPECIES_FOLDER)));
+  const changes = withTaggedPhotos(config, (library, photos, species) =>
+    planAlbums(photos, species, library.albumsInFolder(SPECIES_FOLDER)));
 
-  for (const change of plan.changes) {
+  for (const change of changes) {
     const failures = values['dry-run'] ? [] : writeAlbum(change);
-    console.log(`${change.rebuild ? 'rebuild' : 'add    '} ${String(change.uuids.length).padStart(4)}  ${change.title}`);
-    for (const { uuid, message } of failures) console.error(`  ${uuid}: ${message}`);
+    const verb = !change.replace ? 'add' : change.uuids.length > 0 ? 'replace' : 'delete';
+    console.log(`${verb.padEnd(7)} ${String(change.uuids.length).padStart(4)}  ${change.title}`);
+    for (const failure of failures) console.error(`  ${failure}`);
     if (failures.length > 0) process.exitCode = 1;
   }
-  if (plan.changes.length === 0) console.log(`Every album in "${SPECIES_FOLDER}" is current.`);
-  for (const title of plan.unmatched) console.log(`No tagged photos for album "${title}". Delete it in Photos if you do not want it.`);
+  if (process.exitCode) console.error('Some albums were not updated. Run `plumage species-albums` to try again.');
+  if (changes.length === 0) console.log(`Every album in "${SPECIES_FOLDER}" is current.`);
   if (values['dry-run']) console.log('Dry run — nothing written.');
 }
 

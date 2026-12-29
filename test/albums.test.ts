@@ -12,28 +12,29 @@ const photo = (uuid: string, commonName: string): PhotoRecord => ({
 const picks: [string, Set<string>] = [PICK_ALBUM, new Set()];
 
 test('each species gets one album, whatever the qualifier in its name', () => {
-  const plan = planAlbums([photo('a', 'Osprey'), photo('b', 'Dark-eyed Junco (Oregon)'), photo('c', 'Dark-eyed Junco')], new Map());
-  assert.deepEqual(plan.changes, [
-    { title: 'Dark-eyed Junco', uuids: ['b', 'c'], rebuild: false },
-    { title: 'Osprey', uuids: ['a'], rebuild: false },
-    { title: PICK_ALBUM, uuids: [], rebuild: false },
+  const photos = [photo('a', 'Osprey'), photo('b', 'Dark-eyed Junco (Oregon)'), photo('c', 'Dark-eyed Junco')];
+  assert.deepEqual(planAlbums(photos, ['Osprey', 'Veery'], new Map()), [
+    { title: 'Dark-eyed Junco', uuids: ['b', 'c'], replace: false },
+    { title: 'Osprey', uuids: ['a'], replace: false },
+    { title: PICK_ALBUM, uuids: [], replace: false },
   ]);
 });
 
-test('only new photos are added, and a current album is left alone', () => {
-  const existing = new Map([picks, ['Osprey', new Set(['a'])], ['Killdeer', new Set(['k'])]]);
-  const plan = planAlbums([photo('a', 'Osprey'), photo('b', 'Osprey'), photo('k', 'Killdeer')], existing);
-  assert.deepEqual(plan.changes, [{ title: 'Osprey', uuids: ['b'], rebuild: false }]);
+test('only new photos are added, and other albums are left alone', () => {
+  const existing = new Map([picks, ['Osprey', new Set(['a', 'by-hand'])], ['Trip', new Set(['a'])]]);
+  assert.deepEqual(planAlbums([photo('a', 'Osprey'), photo('b', 'Osprey')], ['Osprey'], existing), [
+    { title: 'Osprey', uuids: ['b'], replace: false },
+  ]);
 });
 
-test('a corrected photo leaves its old album', () => {
-  const existing = new Map([picks, ['Osprey', new Set(['a', 'b'])], ['Veery', new Set(['v'])]]);
-  const plan = planAlbums([photo('a', 'Osprey'), photo('b', 'Killdeer'), photo('v', 'Osprey')], existing);
-  assert.deepEqual(plan.changes, [
-    { title: 'Killdeer', uuids: ['b'], rebuild: false },
-    { title: 'Osprey', uuids: ['a', 'v'], rebuild: true },
+test('a corrected photo leaves its old album, and photos added by hand stay', () => {
+  const existing = new Map([picks, ['Osprey', new Set(['a', 'b', 'by-hand'])], ['Veery', new Set(['v'])]]);
+  const photos = [photo('a', 'Osprey'), photo('b', 'Killdeer'), photo('v', 'Osprey')];
+  assert.deepEqual(planAlbums(photos, ['Osprey', 'Killdeer', 'Veery'], existing), [
+    { title: 'Killdeer', uuids: ['b'], replace: false },
+    { title: 'Osprey', uuids: ['a', 'by-hand', 'v'], replace: true },
+    { title: 'Veery', uuids: [], replace: true },
   ]);
-  assert.deepEqual(plan.unmatched, ['Veery']);
 });
 
 test('picks are grouped by species, so two for one bird stand out', () => {
