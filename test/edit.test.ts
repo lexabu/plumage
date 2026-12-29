@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { linkSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
@@ -26,6 +26,8 @@ test('an edit crops to shape, lifts shadows, keeps white and drops metadata', as
 
     const edit = { x: 0.5, y: 0.5, width: 0.4, tone: 1 };
     await assert.rejects(editPhoto(source, source, edit), /new file/);
+    linkSync(source, join(dir, 'same.jpg'));
+    await assert.rejects(editPhoto(source, join(dir, 'same.jpg'), edit), /new file/);
     await assert.rejects(editPhoto(source, join(dir, 'out.png'), edit), /JPEG/);
     await assert.rejects(editPhoto(source, out, { x: 2, y: 0.5, width: 0.4, tone: 1 }), /fractions/);
   } finally {
