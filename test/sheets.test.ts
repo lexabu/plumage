@@ -75,6 +75,8 @@ test('a focus tile centers on the bird; missing originals are reported', async (
     const { sheets, missing } = await renderSheets(frames, source, join(dir, 'sheet'));
 
     assert.deepEqual(missing.map((m) => m.uuid), ['B']);
+    const given = await renderSheets([{ asset: asset('B'), label: 'B', view: 'full', path: join(dir, 'A.jpeg') }], source, join(dir, 'given'));
+    assert.deepEqual([given.sheets.length, given.missing.length], [1, 0]);
     assert.equal(sheets.length, 1);
     // Tile center, below the label strip.
     const { data } = await sharp(sheets[0]!).extract({ left: 245, top: 221, width: 10, height: 10 }).raw().toBuffer({ resolveWithObject: true });

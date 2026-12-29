@@ -2,12 +2,12 @@
 /** Plumage command line entry point. */
 
 import { parseArgs } from 'node:util';
-import { copyFileSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync, readFileSync } from 'node:fs';
 import { extname, join, dirname } from 'node:path';
 
 import { loadConfig, type Config } from './config/config.ts';
 import { PhotosLibrary } from './photos/library.ts';
-import { locate, renderSheets, type Region, type SheetFrame, type SheetSource } from './photos/sheets.ts';
+import { exportPhoto, renderSheets, type Region, type SheetFrame, type SheetSource } from './photos/sheets.ts';
 import { loadDatabase, saveDatabase, summarize, speciesCounts } from './db/database.ts';
 import { rebuildFromAssets } from './db/rebuild.ts';
 import { EbirdClient, normalizeSubId } from './ebird/client.ts';
@@ -281,21 +281,24 @@ async function packCommand(config: Config, argv: string[]): Promise<void> {
       return asset;
     });
 
-    mkdirSync(source.cacheDir, { recursive: true });
-    const originals = frames.map((f, i) => {
-      const original = locate(assets[i]!, source);
-      if (!original) throw new Error(`Could not get the original of ${f.frame}`);
-      return original;
+    // Every export succeeds before the last pack is replaced.
+    const staging = join(source.cacheDir, 'pack');
+    rmSync(staging, { recursive: true, force: true });
+    mkdirSync(staging, { recursive: true });
+    const exported = frames.map((f) => {
+      const path = exportPhoto(f.uuid, staging, 'edited');
+      if (!path) throw new Error(`Photos could not export ${f.frame}`);
+      return path;
     });
 
     rmSync(out, { recursive: true, force: true });
     mkdirSync(upload, { recursive: true });
     const photos = frames.map((f, i) => {
-      const original = originals[i]!;
-      const file = join(upload, `${f.species.replace(/[^A-Za-z]+/g, '-').replace(/-$/, '')}-${f.frame}${extname(original)}`);
-      copyFileSync(original, file);
+      const file = join(upload, `${f.species.replace(/[^A-Za-z]+/g, '-').replace(/-$/, '')}-${f.frame}${extname(exported[i]!)}`);
+      renameSync(exported[i]!, file);
       return { ...f, file };
     });
+    rmSync(staging, { recursive: true });
     writeFileSync(join(out, 'manifest.json'), `${JSON.stringify({ subId, photos }, null, 2)}\n`, 'utf8');
 
     const { sheets } = await renderSheets(
@@ -303,6 +306,7 @@ async function packCommand(config: Config, argv: string[]): Promise<void> {
         asset: assets[i]!,
         label: `${f.species}  ${f.frame}${f.checkId ? '  CHECK ID' : ''}`,
         view: 'full',
+        path: photos[i]!.file,
       })),
       source,
       join(out, 'sheet'),

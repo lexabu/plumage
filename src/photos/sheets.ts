@@ -42,6 +42,8 @@ export interface SheetFrame {
   label: string;
   /** `focus` crops to the focus point; `full` shows the whole frame. */
   view: 'focus' | 'full' | Region;
+  /** The image to draw, when it is not the asset's original. */
+  path?: string;
 }
 
 export interface SheetSource {
@@ -53,11 +55,12 @@ export interface SheetSource {
 }
 
 /**
- * Exports one original out of Photos, which downloads it from iCloud when it is
- * not stored locally. A RAW+JPEG pair exports both; only the JPEG is kept.
+ * Exports one photo out of Photos to `<dir>/<uuid>.<ext>`, downloading it from
+ * iCloud when it is not stored locally. `edited` is the photo as Photos shows
+ * it. A RAW+JPEG pair exports both originals; only the JPEG is kept.
  */
-function exportOriginal(uuid: string, cacheDir: string): string | null {
-  const tempDir = mkdtempSync(join(cacheDir, 'export-'));
+export function exportPhoto(uuid: string, dir: string, version: 'original' | 'edited'): string | null {
+  const tempDir = mkdtempSync(join(dir, 'export-'));
   try {
     execFileSync(
       '/usr/bin/osascript',
@@ -66,7 +69,7 @@ function exportOriginal(uuid: string, cacheDir: string): string | null {
         `on run argv
            tell application "Photos"
              set p to media item id (item 1 of argv)
-             export {p} to (POSIX file (item 2 of argv) as alias) with using originals
+             export {p} to (POSIX file (item 2 of argv) as alias)${version === 'original' ? ' with using originals' : ''}
            end tell
          end run`,
         uuid,
@@ -77,7 +80,7 @@ function exportOriginal(uuid: string, cacheDir: string): string | null {
     );
     const image = readdirSync(tempDir).find((f) => /\.(jpe?g|heic|png)$/i.test(f));
     if (!image) return null;
-    const kept = join(cacheDir, `${uuid}${image.slice(image.lastIndexOf('.')).toLowerCase()}`);
+    const kept = join(dir, `${uuid}${image.slice(image.lastIndexOf('.')).toLowerCase()}`);
     renameSync(join(tempDir, image), kept);
     return kept;
   } catch {
@@ -88,7 +91,7 @@ function exportOriginal(uuid: string, cacheDir: string): string | null {
 }
 
 /** A readable image for the asset, or null when its original is not available. */
-export function locate(asset: PhotoAsset, source: SheetSource): string | null {
+function locate(asset: PhotoAsset, source: SheetSource): string | null {
   const inLibrary = join(source.originalsDir, asset.directory ?? '', asset.filename);
   const cached = ['.jpg', '.jpeg', '.png'].map((e) => join(source.cacheDir, asset.uuid + e)).find((p) => existsSync(p));
   if (cached) return cached;
@@ -96,7 +99,7 @@ export function locate(asset: PhotoAsset, source: SheetSource): string | null {
   const original = existsSync(inLibrary)
     ? inLibrary
     : source.exportMissing
-      ? exportOriginal(asset.uuid, source.cacheDir)
+      ? exportPhoto(asset.uuid, source.cacheDir, 'original')
       : null;
   if (!original || /\.(jpe?g|png)$/i.test(original)) return original;
 
@@ -150,7 +153,7 @@ export async function renderSheets(
   const layout = frames.every((f) => f.view === 'focus') ? FOCUS_LAYOUT : LOOK_LAYOUT;
   const missing: PhotoAsset[] = [];
   const located = frames.flatMap((frame) => {
-    const path = locate(frame.asset, source);
+    const path = frame.path ?? locate(frame.asset, source);
     if (path) return [{ ...frame, path }];
     missing.push(frame.asset);
     return [];
