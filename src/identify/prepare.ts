@@ -10,7 +10,7 @@ import type { GpsCoordinates } from '../db/types.ts';
 import type { PhotoAsset } from '../photos/library.ts';
 import { clusterByTime } from '../photos/cluster.ts';
 import { matchPhoto, toWindow, type ChecklistWindow } from '../ebird/match.ts';
-import type { ChecklistStore, StoredChecklist } from '../ebird/store.ts';
+import { isGroup, type ChecklistStore, type StoredChecklist } from '../ebird/store.ts';
 
 export interface CandidateSpecies {
   commonName: string;
@@ -74,7 +74,7 @@ export function prepareDay(
   gapSeconds?: number,
 ): DayManifest {
   const dayChecklists = store.onDate(date);
-  const windows: ChecklistWindow[] = dayChecklists.map((checklist) =>
+  const windowOf = (checklist: StoredChecklist): ChecklistWindow =>
     toWindow({
       subId: checklist.subId,
       locId: checklist.locId,
@@ -83,12 +83,20 @@ export function prepareDay(
         ? { durationHrs: checklist.durationHrs }
         : {}),
       obs: checklist.species.map((s) => ({ speciesCode: s.speciesCode })),
-    }),
-  );
+    });
+  // A photo taken during a group walk belongs to it, even when a shorter solo list also covers
+  // it. A bird saved in Merlin is not an outing, so it never takes a photo.
+  const outings = dayChecklists.filter((c) => !c.merlin);
+  const walks = outings.filter(isGroup).map(windowOf);
+  const windows = outings.map(windowOf);
+  const matchOf = (a: PhotoAsset) => {
+    const walk = matchPhoto(a.takenAt, walks);
+    return walk?.withinWindow ? walk : matchPhoto(a.takenAt, windows);
+  };
 
   // Split by checklist first: a burst can run across the line between two walks,
   // and each photo takes its place from its own.
-  const byChecklist = Map.groupBy(assets, (a) => matchPhoto(a.takenAt, windows)?.window.subId);
+  const byChecklist = Map.groupBy(assets, (a) => matchOf(a)?.window.subId);
   const encounters = [...byChecklist]
     .flatMap(([subId, group]) => clusterByTime(group, gapSeconds).map((cluster) => ({ subId, cluster })))
     .sort((a, b) => a.cluster.startedAt.localeCompare(b.cluster.startedAt));
@@ -116,8 +124,8 @@ export function prepareDay(
 
   return {
     date,
-    candidates: candidatesFrom(dayChecklists),
-    ungrounded: dayChecklists.length === 0,
+    candidates: candidatesFrom(outings),
+    ungrounded: outings.length === 0,
     clusters: prepared,
   };
 }

@@ -24,6 +24,8 @@ export interface StoredChecklist {
   durationHrs?: number;
   numObservers?: number;
   userDisplayName?: string;
+  /** Saved by the Merlin app: one bird, not a walk, and hidden from public eBird. */
+  merlin?: true;
   /** Species on the checklist, resolved through taxonomy. */
   species: {
     speciesCode: string;
@@ -35,6 +37,9 @@ export interface StoredChecklist {
   }[];
   importedAt: string;
 }
+
+/** More than one person: a group walk, whose list everyone on it shares. */
+export const isGroup = (c: StoredChecklist): boolean => (c.numObservers ?? 1) > 1;
 
 interface StoreFile {
   version: 1;

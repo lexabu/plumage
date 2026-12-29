@@ -60,3 +60,27 @@ test('a burst across two checklists takes each place from its own', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a photo taken during a group walk goes to the walk, never to a solo or Merlin list inside it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'plumage-test-'));
+  try {
+    const store = ChecklistStore.load(dir);
+    const put = (subId: string, obsDt: string, durationHrs: number, numObservers: number, merlin = false) =>
+      store.put({
+        subId, locId: 'L00000', locationName: subId, latitude: 1, longitude: 2, obsDt: `2020-01-01 ${obsDt}`,
+        durationHrs, numObservers, importedAt: '', species: [], ...(merlin ? { merlin: true as const } : {}),
+      });
+    put('walk', '08:00', 2, 12);
+    put('inside', '08:30', 0.5, 1);
+    put('merlin', '08:45', 0, 1, true);
+    put('after', '10:05', 1, 1);
+    const taken = ['08:45:00', '10:06:00'].map((time, i) => ({
+      uuid: String(i), filename: '', directory: null, originalFilename: null, takenAt: `2020-01-01 ${time}`,
+      latitude: null, longitude: null, description: null, favorite: false,
+    }));
+    const day = prepareDay('2020-01-01', taken, store);
+    assert.deepEqual(day.clusters.map((c) => c.ebirdSubId), ['walk', 'after']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

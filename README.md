@@ -63,6 +63,9 @@ npm run plumage -- apply --date 2026-08-23
 # Gather your best tagged photos to add to the checklist
 npm run plumage -- pack S000000000 DSC00012 DSC00031
 
+# Crop to 30% of the frame around the bird, and lift the shadows
+npm run plumage -- edit in.jpeg out.jpeg 0.5,0.4,0.3 --tone 1.2
+
 # Where things stand
 npm run plumage -- status
 ```
@@ -86,7 +89,12 @@ frame out when you cannot name the bird. `apply --dry-run` lists every caption
 and coordinate it would write. `apply` refuses names saved before the latest
 `prepare`, and asks for a place when an encounter is outside every checklist.
 
-`pack` refuses a frame that was not tagged against the checklist or whose
+Photos belong on the checklist of the walk they were taken on. `pack` refuses a
+list saved by the Merlin app, and a solo list on a day that has a group walk;
+`--own-outing` allows the solo list when it was a separate trip. Lists imported
+before this check need one `ebird import` to be recognized as Merlin's.
+
+`pack` also refuses a frame that was not tagged against the checklist or whose
 species is not on it. It writes full-size copies, with any edits made in Photos
 and without the captions, to `work/<checklist>/upload/`,
 named by species, and a sheet to approve. It does not upload: eBird has a bot

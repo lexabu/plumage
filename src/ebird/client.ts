@@ -26,6 +26,8 @@ export interface Checklist {
   durationHrs?: number;
   userDisplayName?: string;
   numObservers?: number;
+  /** Where the list came from; Merlin's saved birds are "EBIRD_MERLIN". */
+  projId?: string;
   obs: ChecklistObservation[];
 }
 

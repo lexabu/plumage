@@ -8,7 +8,7 @@
 import type { PhotoRecord } from '../db/types.ts';
 import { frameName } from '../identify/ids.ts';
 import { speciesOnly } from '../identify/prepare.ts';
-import type { StoredChecklist } from './store.ts';
+import { isGroup, type StoredChecklist } from './store.ts';
 
 /** eBird's limit for one species on one checklist. */
 const MAX_PER_SPECIES = 20;
@@ -20,6 +20,20 @@ export interface PackedFrame {
   species: string;
   /** The identification was not certain, so look again before approving. */
   checkId: boolean;
+}
+
+/**
+ * Photos belong on the list for the walk they were taken on. Throws for a list
+ * saved by Merlin, and for a solo list on a day that has a group walk.
+ */
+export function requireWalkList(checklist: StoredChecklist, sameDay: StoredChecklist[], ownOuting: boolean): void {
+  if (checklist.merlin) throw new Error(`${checklist.subId} is a bird saved in Merlin, not a walk. Use the walk's checklist`);
+  if (ownOuting || isGroup(checklist)) return;
+  const walks = sameDay.filter(isGroup);
+  if (walks.length > 0) {
+    const list = walks.map((w) => `${w.subId} (${w.locationName}, ${w.obsDt.slice(11)}, ${w.numObservers} people)`).join(', ');
+    throw new Error(`${checklist.subId} is a solo list, and that day has a group walk: ${list}. Use that one, or pass --own-outing if these photos are from a separate trip`);
+  }
 }
 
 export function packFrames(checklist: StoredChecklist, photos: PhotoRecord[], names: string[]): PackedFrame[] {
