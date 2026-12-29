@@ -37,6 +37,13 @@ export interface PhotoAsset {
   favorite: boolean;
 }
 
+export interface PhotoDetails extends PhotoAsset {
+  /** When it was last edited in Photos, in Photos' own clock; null when it never was. */
+  editedAt: number | null;
+  keywords: string[];
+  albums: string[];
+}
+
 interface AssetRow {
   uuid: string;
   filename: string;
@@ -322,8 +329,8 @@ export class PhotosLibrary {
     );
   }
 
-  /** UUIDs of photos carrying a keyword. Its join table is version-numbered, like the album one. */
-  withKeyword(keyword: string): Set<string> {
+  /** The keyword join table. Its name and columns are version-numbered, like the album one. */
+  #keywordJoin(): { table: string; keywordCol: string; attributesCol: string } {
     const tables = this.#db
       .prepare(
         `SELECT name FROM sqlite_master
@@ -337,19 +344,56 @@ export class PhotosLibrary {
         .all() as unknown as { name: string }[];
       const attributesCol = columns.find((c) => /ASSETATTRIBUTES$/.test(c.name))?.name;
       const keywordCol = columns.find((c) => /KEYWORDS$/.test(c.name))?.name;
-      if (!attributesCol || !keywordCol) continue;
-      const rows = this.#db
-        .prepare(
-          `SELECT A.ZUUID AS uuid FROM ${name} J
-           JOIN ZKEYWORD K ON K.Z_PK = J.${keywordCol}
-           JOIN ZADDITIONALASSETATTRIBUTES AA ON AA.Z_PK = J.${attributesCol}
-           JOIN ZASSET A ON A.Z_PK = AA.ZASSET
-           WHERE K.ZTITLE = ? COLLATE NOCASE AND A.ZTRASHEDSTATE = 0`,
-        )
-        .all(keyword) as unknown as { uuid: string }[];
-      return new Set(rows.map((r) => r.uuid));
+      if (attributesCol && keywordCol) return { table: name, keywordCol, attributesCol };
     }
     throw new Error('Could not locate the keyword join table.');
+  }
+
+  /** UUIDs of photos carrying a keyword. */
+  withKeyword(keyword: string): Set<string> {
+    const join = this.#keywordJoin();
+    const rows = this.#db
+      .prepare(
+        `SELECT A.ZUUID AS uuid FROM ${join.table} J
+         JOIN ZKEYWORD K ON K.Z_PK = J.${join.keywordCol}
+         JOIN ZADDITIONALASSETATTRIBUTES AA ON AA.Z_PK = J.${join.attributesCol}
+         JOIN ZASSET A ON A.Z_PK = AA.ZASSET
+         WHERE K.ZTITLE = ? COLLATE NOCASE AND A.ZTRASHEDSTATE = 0`,
+      )
+      .all(keyword) as unknown as { uuid: string }[];
+    return new Set(rows.map((r) => r.uuid));
+  }
+
+  /** One photo with everything the owner can change about it, or null when it is not in the library. */
+  details(uuid: string): PhotoDetails | null {
+    const row = this.#db
+      .prepare(`${this.#assetSelect()} WHERE A.ZUUID = ? AND A.ZTRASHEDSTATE = 0`)
+      .get(uuid) as unknown as AssetRow | undefined;
+    if (!row) return null;
+
+    const { editedAt } = this.#db
+      .prepare('SELECT ZADJUSTMENTTIMESTAMP AS editedAt FROM ZASSET WHERE ZUUID = ?')
+      .get(uuid) as unknown as { editedAt: number | null };
+    const keywords = this.#keywordJoin();
+    const albums = this.#albumJoin();
+    if (!albums) throw new Error('Could not locate the album join table.');
+    const titles = (sql: string) => (this.#db.prepare(sql).all(uuid) as unknown as { title: string }[]).map((r) => r.title);
+    return {
+      ...toAsset(row),
+      editedAt,
+      keywords: titles(
+        `SELECT K.ZTITLE AS title FROM ${keywords.table} J
+         JOIN ZKEYWORD K ON K.Z_PK = J.${keywords.keywordCol}
+         JOIN ZADDITIONALASSETATTRIBUTES AA ON AA.Z_PK = J.${keywords.attributesCol}
+         JOIN ZASSET A ON A.Z_PK = AA.ZASSET WHERE A.ZUUID = ? ORDER BY title`,
+      ),
+      albums: titles(
+        `SELECT B.ZTITLE AS title FROM ${albums.table} J
+         JOIN ZGENERICALBUM B ON B.Z_PK = J.${albums.albumCol}
+         JOIN ZASSET A ON A.Z_PK = J.${albums.assetCol}
+         WHERE A.ZUUID = ? AND B.ZTRASHEDSTATE = 0 AND B.ZTITLE IS NOT NULL ORDER BY title`,
+      ),
+    };
   }
 
   albumTitles(): string[] {

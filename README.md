@@ -69,6 +69,11 @@ npm run plumage -- posted S000000000 DSC00012 DSC00031
 # Crop to 30% of the frame around the bird, and lift the shadows
 npm run plumage -- edit in.jpeg out.jpeg 0.5,0.4,0.3 --tone 1.2
 
+# Edit the photo selected in Photos, on a duplicate, and add it once approved
+npm run plumage -- review start
+npm run plumage -- review edit <uuid> 0.5,0.4,0.3 --exposure 0.3 --warmth=-0.1
+npm run plumage -- review approve <uuid> --edit 1
+
 # One Photos album per species, then see which photo you picked for each
 npm run plumage -- species-albums
 npm run plumage -- picks
@@ -124,6 +129,33 @@ albums: Photos cannot create smart albums from a script, and smart albums do not
 sync to iPhone. To pick the best photo of a bird, give it the keyword
 `Website Pick`, or on iPhone add it to the `Website Picks` album in that folder.
 `picks` lists them and names any bird with more than one.
+
+If you already mark picks with your own keyword, set `PLUMAGE_PICK_KEYWORD` to it.
+For a species that has one, `picks` then ignores `Website Pick`. A photo and its
+duplicate count as one pick, and the one with the keyword `Edited Copy` is listed.
+
+`review` edits one picked photo at a time. **Every edit is made on an exported
+duplicate, never on the photo in your library.** `review start` exports the
+camera original of the photo selected in Photos. `review edit` crops and adjusts
+that file and draws before and after side by side; run it again to try something
+else, always from the original. `review approve` adds the edit you name to
+Photos as a new photo with the original's date and the keyword `Edited Copy`,
+then checks that the original did not change. The new photo is a finished JPEG:
+Photos' own sliders cannot reopen the edit, but its settings are kept in
+`work/review/`. It has no caption or location. `review note` and
+`review wrong-bird` save your words to `review-log.jsonl`, and `review list`
+names each approved file. Nothing is ever deleted or reverted.
+
+| Adjustment | Range | Effect |
+|---|---|---|
+| `--straighten` | -15 to 15 | Degrees clockwise |
+| `--exposure` | -2 to 2 | Stops of light |
+| `--contrast` | -1 to 1 | |
+| `--tone` | 1 to 2 | Lifts shadows |
+| `--highlights` | 0 to 1 | Pulls bright areas down |
+| `--warmth` | -1 to 1 | Below 0 is cooler |
+| `--color` | 0 to 2 | 1 is unchanged |
+| `--sharpness` | 0 to 2 | 1 is the usual light sharpening |
 
 Useful flags on `prepare`:
 
@@ -184,7 +216,8 @@ The repository holds code and docs. Everything identifying lives in
 | `posted-photos.jsonl` | photos already on eBird, one per line, only ever added to; nothing can rebuild it |
 | `walks.md` | which checklist goes with which album, in a table between two `plumage:walks` markers |
 | `ebird-taxonomy.json` | cached taxonomy |
-| `work/` | manifests, contact sheets and identifications |
+| `review-log.jsonl` | what you said about each edit, and corrected bird names; only ever added to |
+| `work/` | manifests, contact sheets, identifications and edits |
 
 `npm run privacy-check` scans tracked files for anything identifying. It
 derives the terms it searches for from that local data rather than hardcoding
@@ -198,6 +231,7 @@ All optional. See `.env.example`.
 |---|---|
 | `PLUMAGE_CONFIG_DIR` | `~/.config/plumage` |
 | `PLUMAGE_DB_PATH` | `<config dir>/database.json` |
+| `PLUMAGE_PICK_KEYWORD` | none |
 | `PLUMAGE_WALKS` | `<config dir>/walks.md` |
 | `PLUMAGE_PHOTOS_LIBRARY` | `~/Pictures/Photos Library.photoslibrary` |
 | `PLUMAGE_ALBUM` | none |

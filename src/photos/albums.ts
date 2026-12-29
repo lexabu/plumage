@@ -9,12 +9,14 @@ import { execFileSync } from 'node:child_process';
 
 import type { PhotoRecord } from '../db/types.ts';
 import { speciesOnly } from '../identify/prepare.ts';
-import type { PhotosLibrary } from './library.ts';
+import type { PhotoAsset, PhotosLibrary } from './library.ts';
 
 export const SPECIES_FOLDER = 'Bird Species';
 /** The keyword that marks a pick. Photos on iPhone has no keywords, so an album does the same job. */
 export const PICK_KEYWORD = 'Website Pick';
 export const PICK_ALBUM = 'Website Picks';
+/** The keyword on an edited duplicate, so it can be told from the original. */
+export const EDITED_KEYWORD = 'Edited Copy';
 
 export interface AlbumChange {
   title: string;
@@ -55,9 +57,43 @@ export function planAlbums(photos: PhotoRecord[], knownSpecies: string[], existi
   return changes;
 }
 
-/** Species with at least one picked photo. More than one means the owner still has to choose. */
-export function picksBySpecies(photos: PhotoRecord[], picked: Set<string>): Map<string, PhotoRecord[]> {
-  return bySpecies(photos.filter((p) => picked.has(p.uuid)));
+export interface Pick {
+  uuid: string;
+  originalFilename: string | null;
+}
+
+/** A duplicate keeps its original's file name and capture time, so the two count as one shot. */
+const shotOf = (photo: PhotoAsset): string => (photo.originalFilename ? `${photo.originalFilename} ${photo.takenAt}` : photo.uuid);
+
+/**
+ * The picks for each species. More than one means the owner still has to choose.
+ *
+ * A species with a photo in `chosen` ignores its other picks. When a shot and
+ * its duplicate are both picked they count once, and the edited one is listed.
+ */
+export function picksBySpecies(
+  assets: PhotoAsset[],
+  tagged: PhotoRecord[],
+  marks: { picked: Set<string>; chosen: Set<string>; edited: Set<string> },
+): { picks: Map<string, Pick[]>; untagged: string[] } {
+  const speciesByUuid = new Map(tagged.map((p) => [p.uuid, speciesOnly(p.commonName)]));
+  const shots = Map.groupBy(assets.filter((a) => marks.picked.has(a.uuid) || marks.chosen.has(a.uuid)), shotOf);
+
+  const found: { species: string; pick: PhotoAsset; chosen: boolean }[] = [];
+  const untagged: string[] = [];
+  for (const copies of shots.values()) {
+    const species = copies.map((c) => speciesByUuid.get(c.uuid)).find((name) => name !== undefined);
+    const pick = copies.find((c) => marks.edited.has(c.uuid)) ?? copies.find((c) => speciesByUuid.has(c.uuid)) ?? copies[0]!;
+    if (species) found.push({ species, pick, chosen: copies.some((c) => marks.chosen.has(c.uuid)) });
+    else untagged.push(pick.uuid);
+  }
+
+  const picks = new Map<string, Pick[]>();
+  for (const [species, group] of [...Map.groupBy(found, (f) => f.species)].sort(([a], [b]) => a.localeCompare(b))) {
+    const chosen = group.filter((f) => f.chosen);
+    picks.set(species, (chosen.length > 0 ? chosen : group).map(({ pick }) => ({ uuid: pick.uuid, originalFilename: pick.originalFilename })));
+  }
+  return { picks, untagged };
 }
 
 export function pickedUuids(library: PhotosLibrary): Set<string> {

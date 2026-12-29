@@ -25,6 +25,8 @@ export interface Config {
   originalsDir: string;
   /** Default album to scan, when one is configured. */
   defaultAlbum: string | null;
+  /** The owner's own keyword for a pick. It outranks the standard one. */
+  pickKeyword: string | null;
   ebirdApiKey: string | null;
   /** eBird display name, used to recognize your own checklists. */
   ebirdDisplayName: string | null;
@@ -70,6 +72,7 @@ export function loadConfig(): Config {
     photosDatabase: join(photosLibrary, 'database', 'Photos.sqlite'),
     originalsDir: join(photosLibrary, 'originals'),
     defaultAlbum: envString('PLUMAGE_ALBUM'),
+    pickKeyword: envString('PLUMAGE_PICK_KEYWORD'),
     ebirdApiKey: envString('EBIRD_API_KEY'),
     ebirdDisplayName: envString('EBIRD_DISPLAY_NAME'),
     anthropicApiKey: envString('ANTHROPIC_API_KEY'),
