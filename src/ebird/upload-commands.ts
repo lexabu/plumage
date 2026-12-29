@@ -52,7 +52,7 @@ export async function packCommand(config: Config, argv: string[]): Promise<void>
     await writePack(config, checklist, frames, out);
   } catch (error) {
     if (!existsSync(join(out, 'upload'))) throw error;
-    throw new Error(`${(error as Error).message}\nThe last pack is unchanged and may be out of date. Do not upload from ${join(out, 'upload')}`, { cause: error });
+    throw new Error(`${(error as Error).message}\nThe last pack may be out of date. Do not upload from ${join(out, 'upload')}`, { cause: error });
   }
 }
 
