@@ -69,7 +69,9 @@ export function exportPhoto(uuid: string, dir: string, version: 'original' | 'ed
         `on run argv
            tell application "Photos"
              set p to media item id (item 1 of argv)
-             export {p} to (POSIX file (item 2 of argv) as alias)${version === 'original' ? ' with using originals' : ''}
+             with timeout of 175 seconds
+               export {p} to (POSIX file (item 2 of argv) as alias)${version === 'original' ? ' with using originals' : ''}
+             end timeout
            end tell
          end run`,
         uuid,
@@ -78,8 +80,9 @@ export function exportPhoto(uuid: string, dir: string, version: 'original' | 'ed
       // iCloud downloads are slow; a large original can take well over a minute.
       { stdio: ['ignore', 'ignore', 'pipe'], timeout: 180_000 },
     );
-    const image = readdirSync(tempDir).find((f) => /\.(jpe?g|heic|png)$/i.test(f));
-    if (!image) return null;
+    const [image, ...others] = readdirSync(tempDir).filter((f) => /\.(jpe?g|heic|png)$/i.test(f));
+    // More than one image (a burst) leaves no way to tell which was asked for.
+    if (!image || others.length > 0) return null;
     const kept = join(dir, `${uuid}${image.slice(image.lastIndexOf('.')).toLowerCase()}`);
     renameSync(join(tempDir, image), kept);
     return kept;
@@ -107,6 +110,11 @@ function locate(asset: PhotoAsset, source: SheetSource): string | null {
   const converted = join(source.cacheDir, `${asset.uuid}.jpg`);
   execFileSync('/usr/bin/sips', ['--setProperty', 'format', 'jpeg', original, '--out', converted], { stdio: 'ignore' });
   return converted;
+}
+
+/** Copies an image without the caption Photos embeds in it, which holds private notes. Camera data stays. */
+export async function copyWithoutCaption(from: string, to: string): Promise<void> {
+  await sharp(from).keepIccProfile().withExifMerge({ IFD0: { ImageDescription: ' ' } }).jpeg({ quality: 95 }).toFile(to);
 }
 
 const QUARTER_TURNS: Record<number, number> = { 3: 180, 6: 90, 8: 270 };

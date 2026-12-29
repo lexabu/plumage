@@ -87,7 +87,8 @@ and coordinate it would write. `apply` refuses names saved before the latest
 `prepare`, and asks for a place when an encounter is outside every checklist.
 
 `pack` refuses a frame that was not tagged against the checklist or whose
-species is not on it. It writes full-size copies, with any edits made in Photos, to `work/<checklist>/upload/`,
+species is not on it. It writes full-size copies, with any edits made in Photos
+and without the captions, to `work/<checklist>/upload/`,
 named by species, and a sheet to approve. It does not upload: eBird has a bot
 check, and photos there are public. Add them on the checklist's media page in a
 signed-in browser.
