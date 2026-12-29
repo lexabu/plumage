@@ -77,6 +77,31 @@ test('with nothing left to pack, the last upload folder is set aside whole', () 
     assert.deepEqual(readdirSync(join(out, 'old-do-not-upload')), ['Verdin-DSC00001.jpeg']);
   }));
 
+test('an upload folder is set aside next to an earlier one', () =>
+  withPhotos([photo(UUID_A, 'DSC00001.JPG')], async ({ dir, plumage }) => {
+    const out = join(dir, 'work', 'S1');
+    for (const [folder, file] of [['upload', 'new.jpeg'], ['old-do-not-upload', 'old.jpeg']] as const) {
+      mkdirSync(join(out, folder), { recursive: true });
+      writeFileSync(join(out, folder, file), 'photo');
+    }
+    await plumage('posted', 'S1', 'DSC00001');
+    assert.match(await plumage('pack', 'S1', 'DSC00001'), /Moved the last pack's photos to .*old-do-not-upload-2\n/);
+    assert.deepEqual(readdirSync(out).sort(), ['old-do-not-upload', 'old-do-not-upload-2']);
+    assert.deepEqual(readdirSync(join(out, 'old-do-not-upload')), ['old.jpeg']);
+    assert.deepEqual(readdirSync(join(out, 'old-do-not-upload-2')), ['new.jpeg']);
+  }));
+
+test('a pack that fails says the last upload folder may be out of date, and leaves nothing behind', () =>
+  withPhotos([photo(UUID_A, 'DSC00001.JPG')], async ({ dir, plumage }) => {
+    const work = join(dir, 'work');
+    // With no earlier pack there is no folder to warn about.
+    await assert.rejects(plumage('pack', 'S1', 'DSC00001'), (e: Error) => OPENS_PHOTOS.test(e.message) && !/out of date/.test(e.message));
+    mkdirSync(join(work, 'S1', 'upload'), { recursive: true });
+    await assert.rejects(plumage('pack', 'S1', 'DSC00001'), /Photos database not found[^]*may be out of date\. Do not upload from .*S1\/upload/);
+    assert.deepEqual(readdirSync(work), ['S1']);
+    assert.deepEqual(readdirSync(join(work, 'S1')), ['upload']);
+  }));
+
 test('commands recording photos at the same time all keep their record', () => {
   const photos = Array.from({ length: 8 }, (_, i) => photo(`${i}AAAAAAA-0000-4000-8000-000000000001`, `DSC0000${i}.JPG`));
   return withPhotos(photos, async ({ dir, plumage }) => {
