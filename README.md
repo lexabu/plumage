@@ -132,7 +132,8 @@ sync to iPhone. To pick the best photo of a bird, give it the keyword
 
 If you already mark picks with your own keyword, set `PLUMAGE_PICK_KEYWORD` to it.
 For a species that has one, `picks` then ignores `Website Pick`. A photo and its
-duplicate count as one pick, and the one with the keyword `Edited Copy` is listed.
+duplicate count as one pick. If both are marked alike, the one with the keyword
+`Edited Copy` is listed; two marked edits are both listed, so you can choose.
 
 `review` edits one picked photo at a time. **Every edit is made on an exported
 duplicate, never on the photo in your library.** `review start` exports the

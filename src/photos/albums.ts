@@ -65,7 +65,7 @@ export interface Pick {
  * The picks for each species. More than one means the owner still has to choose.
  *
  * A species with a photo in `chosen` ignores its other picks. When a photo and
- * its duplicate are both picked they count once, and the edited one is listed.
+ * its duplicate are equally picked they count once, and the edited one is listed.
  * `originals` names the photo behind each copy Plumage made. A duplicate made in
  * Photos keeps its original's file name and exact capture time instead.
  */
@@ -86,10 +86,14 @@ export function picksBySpecies(
   const found: { species: string; pick: PhotoAsset; chosen: boolean }[] = [];
   const untagged: string[] = [];
   for (const copies of shots.values()) {
+    const chosen = copies.filter((c) => marks.chosen.has(c.uuid));
+    const marked = chosen.length > 0 ? chosen : copies;
+    const edited = marked.filter((c) => marks.edited.has(c.uuid));
+    // Unedited duplicates are the same picture, so one is enough. Two edits are not: the owner has to choose.
+    const listed = edited.length > 0 ? edited : [marked.find((c) => speciesByUuid.has(c.uuid)) ?? marked[0]!];
     const species = copies.map((c) => speciesByUuid.get(c.uuid) ?? speciesByUuid.get(originalOf(c).uuid)).find((name) => name !== undefined);
-    const pick = copies.find((c) => marks.edited.has(c.uuid)) ?? copies.find((c) => speciesByUuid.has(c.uuid)) ?? copies[0]!;
-    if (species) found.push({ species, pick, chosen: copies.some((c) => marks.chosen.has(c.uuid)) });
-    else untagged.push(pick.uuid);
+    if (species) found.push(...listed.map((pick) => ({ species, pick, chosen: chosen.length > 0 })));
+    else untagged.push(...listed.map((pick) => pick.uuid));
   }
 
   const picks = new Map<string, Pick[]>();

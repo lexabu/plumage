@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -158,4 +158,13 @@ test('a copy is named for the bird as it is captioned now, and a blank in the cr
     db.prepare("UPDATE ZASSETDESCRIPTION SET ZLONGDESCRIPTION = 'Bushtit (Psaltriparus minimus)'").run();
     db.close();
     assert.match(await review(['approve', PHOTO, '--edit', '2']), /Bushtit - DSC00001 - edit 2\.jpg/);
+  }));
+
+test('an edit whose comparison was cut off cannot be approved', () =>
+  withLibrary({}, async ({ dir, review }) => {
+    await review(['start']);
+    await review(['edit', PHOTO, '0.5,0.5,0.4']);
+    const sheet = join(dir, 'work', 'review', PHOTO, 'edit-1', 'compare.jpg');
+    renameSync(sheet, `${sheet}.partial`);
+    await assert.rejects(review(['approve', PHOTO, '--edit', '1']), /none yet/);
   }));

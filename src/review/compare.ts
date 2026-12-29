@@ -1,5 +1,6 @@
 /** Draws the photo before and after an edit, side by side, for the owner to judge. */
 
+import { renameSync } from 'node:fs';
 import sharp from 'sharp';
 
 import { LABEL_HEIGHT, labelTile } from '../photos/sheets.ts';
@@ -11,6 +12,8 @@ export async function compare(panels: { file: string; label: string }[], out: st
     panels.map(({ file }) => sharp(file).rotate().resize({ ...PANEL, fit: 'inside' }).toBuffer({ resolveWithObject: true })),
   );
   const height = Math.max(...tiles.map((t) => t.info.height));
+  // Under its own name only once it is whole: an edit counts as finished when this file exists.
+  const partial = `${out}.partial`;
   await sharp({ create: { width: PANEL.width * panels.length, height: height + LABEL_HEIGHT, channels: 3, background: '#333' } })
     .composite(
       tiles.flatMap(({ data, info }, i) => [
@@ -19,5 +22,6 @@ export async function compare(panels: { file: string; label: string }[], out: st
       ]),
     )
     .jpeg({ quality: 90 })
-    .toFile(out);
+    .toFile(partial);
+  renameSync(partial, out);
 }

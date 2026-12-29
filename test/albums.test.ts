@@ -80,3 +80,13 @@ test('two photos with one file name in the same second are still two', () => {
   const { picks } = picksBySpecies(assets, [photo('a', 'Osprey'), photo('k', 'Killdeer')], { picked: new Set(['a', 'k']), chosen: none, edited: none, originals: new Map() });
   assert.deepEqual(listed(picks), [['Killdeer', ['k']], ['Osprey', ['a']]]);
 });
+
+test("between two edits of one photo the owner's keyword decides, and a tie lists both", () => {
+  const assets = [asset('a', 'DSC1'), asset('edit1', 'Osprey - edit 1'), asset('edit2', 'Osprey - edit 2')];
+  const marks = { edited: new Set(['edit1', 'edit2']), originals: new Map([['edit1', 'a'], ['edit2', 'a']]) };
+  const list = (picked: string[], chosen: string[]) =>
+    listed(picksBySpecies(assets, [photo('a', 'Osprey')], { ...marks, picked: new Set(picked), chosen: new Set(chosen) }).picks);
+  assert.deepEqual(list(['edit1'], ['edit2']), [['Osprey', ['edit2']]]);
+  assert.deepEqual(list([], ['edit1', 'edit2']), [['Osprey', ['edit1', 'edit2']]]);
+  assert.deepEqual(list(['edit1'], ['a']), [['Osprey', ['a']]]);
+});

@@ -14,6 +14,7 @@ import sharp from 'sharp';
 
 import type { PhotoAsset } from './library.ts';
 import { focusPoint } from './focus.ts';
+import { osascript } from './osascript.ts';
 
 export const LABEL_HEIGHT = 26;
 
@@ -62,23 +63,18 @@ export interface SheetSource {
 export function exportPhoto(uuid: string, dir: string, version: 'original' | 'edited'): string | null {
   const tempDir = mkdtempSync(join(dir, 'export-'));
   try {
-    execFileSync(
-      '/usr/bin/osascript',
-      [
-        '-e',
-        `on run argv
-           tell application "Photos"
-             set p to media item id (item 1 of argv)
-             with timeout of 175 seconds
-               export {p} to (POSIX file (item 2 of argv) as alias)${version === 'original' ? ' with using originals' : ''}
-             end timeout
-           end tell
-         end run`,
-        uuid,
-        tempDir,
-      ],
+    osascript(
+      `on run argv
+         tell application "Photos"
+           set p to media item id (item 1 of argv)
+           with timeout of 175 seconds
+             export {p} to (POSIX file (item 2 of argv) as alias)${version === 'original' ? ' with using originals' : ''}
+           end timeout
+         end tell
+       end run`,
+      [uuid, tempDir],
       // iCloud downloads are slow; a large original can take well over a minute.
-      { stdio: ['ignore', 'ignore', 'pipe'], timeout: 180_000 },
+      180_000,
     );
     const [image, ...others] = readdirSync(tempDir).filter((f) => /\.(jpe?g|heic|png)$/i.test(f));
     // More than one image (a burst) leaves no way to tell which was asked for.
