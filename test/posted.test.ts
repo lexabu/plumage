@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 
 import { emptyDatabase, type PhotoRecord } from '../src/db/types.ts';
@@ -12,6 +13,7 @@ import { appendPosted, parseReadBack, postedPath, readPosted } from '../src/ebir
 import type { StoredChecklist } from '../src/ebird/store.ts';
 
 const CLI = join(import.meta.dirname, '../src/cli.ts');
+const FAKE_PHOTOS = join(import.meta.dirname, 'fake-photos.ts');
 const UUID_A = 'AAAAAAAA-0000-4000-8000-000000000001';
 const UUID_B = 'BBBBBBBB-0000-4000-8000-000000000002';
 
@@ -101,6 +103,74 @@ test('a pack that fails says the last upload folder may be out of date, and leav
     assert.deepEqual(readdirSync(work), ['S1']);
     assert.deepEqual(readdirSync(join(work, 'S1')), ['upload']);
   }));
+
+/** Everything under a folder, by path, with its contents. */
+const filesIn = (dir: string) => new Map(
+  readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile())
+    .map((f) => [relative(dir, join(f.parentPath, f.name)), readFileSync(join(f.parentPath, f.name), 'base64')]),
+);
+
+/** Like `withPhotos`, with a made-up Photos library that `pack` can export UUID_A from. */
+const withLibrary = (run: (bench: { work: string; out: string; pack: (failSwap?: number) => Promise<string> }) => Promise<void>) =>
+  withPhotos([photo(UUID_A, 'DSC00001.JPG')], async ({ dir }) => {
+    const work = join(dir, 'work');
+    const out = join(work, 'S1');
+    const library = join(dir, 'made-up.photoslibrary');
+    mkdirSync(join(library, 'database'), { recursive: true });
+    const db = new DatabaseSync(join(library, 'database', 'Photos.sqlite'));
+    db.exec(`
+      CREATE TABLE ZASSET (Z_PK, ZUUID, ZFILENAME, ZDIRECTORY, ZDATECREATED, ZLATITUDE, ZLONGITUDE, ZFAVORITE, ZTRASHEDSTATE);
+      CREATE TABLE ZADDITIONALASSETATTRIBUTES (Z_PK, ZASSET, ZORIGINALFILENAME);
+      CREATE TABLE ZASSETDESCRIPTION (ZASSETATTRIBUTES, ZLONGDESCRIPTION);
+      CREATE TABLE ZEXTENDEDATTRIBUTES (ZASSET, ZCAMERAMODEL);`);
+    const taken = (new Date(2026, 7, 23, 8, 10).getTime() - Date.UTC(2001, 0, 1)) / 1000;
+    db.prepare("INSERT INTO ZASSET VALUES (1, ?, 'a.jpeg', 'A', ?, NULL, NULL, 0, 0)").run(UUID_A, taken);
+    db.close();
+    const env = { ...process.env, PLUMAGE_CONFIG_DIR: dir, PLUMAGE_DB_PATH: join(dir, 'database.json'), PLUMAGE_PHOTOS_LIBRARY: library };
+    const pack = async (failSwap = 0) => (await promisify(execFile)(
+      process.execPath, ['--import', FAKE_PHOTOS, CLI, 'pack', 'S1', 'DSC00001'], { env: { ...env, FAIL_SWAP: `${out}:${failSwap}` } },
+    )).stdout;
+    await run({ work, out, pack });
+  });
+
+/** Edits a packed photo by hand, and adds files `pack` did not write. */
+function workByHand(out: string, note: string): Map<string, string> {
+  mkdirSync(join(out, 'old-do-not-upload'), { recursive: true });
+  for (const file of ['upload/Verdin-DSC00001.jpeg', 'upload/cropped.jpeg', 'old-do-not-upload/earlier.jpeg', 'notes.txt']) {
+    writeFileSync(join(out, file), `${note} ${file}`);
+  }
+  return filesIn(out);
+}
+
+test('a new pack keeps the whole last folder, says where, and never replaces an earlier one', () =>
+  withLibrary(async ({ work, out, pack }) => {
+    assert.doesNotMatch(await pack(), /Moved the last pack/);
+    assert.deepEqual(readdirSync(work), ['S1']);
+    const fresh = [...filesIn(out).keys()].sort();
+    assert.deepEqual(fresh, ['manifest.json', 'sheet-1.jpg', 'upload/Verdin-DSC00001.jpeg']);
+
+    const kept = new Map<string, Map<string, string>>();
+    for (const aside of ['S1-old-do-not-upload', 'S1-old-do-not-upload-2']) {
+      kept.set(aside, workByHand(out, aside));
+      const said = await pack();
+      assert.ok(said.includes(`Moved the last pack to ${join(work, aside)}\n`), said);
+      assert.deepEqual([...filesIn(out).keys()].sort(), fresh);
+    }
+    assert.deepEqual(readdirSync(work).sort(), ['S1', ...kept.keys()]);
+    for (const [aside, files] of kept) assert.deepEqual(filesIn(join(work, aside)), files);
+  }));
+
+for (const [step, stopped, where] of [[1, 'before the last folder moves', 'S1'], [2, 'before the new folder moves in', 'S1-old-do-not-upload']] as const) {
+  test(`a swap that stops ${stopped} loses no old file`, () =>
+    withLibrary(async ({ work, out, pack }) => {
+      await pack();
+      const files = workByHand(out, 'by hand');
+      await assert.rejects(pack(step), (e: Error & { stdout: string }) =>
+        /Swap stopped/.test(e.message) && `${e.stdout}${e.message}`.includes(join(work, where)));
+      assert.deepEqual(readdirSync(work), [where]);
+      assert.deepEqual(filesIn(join(work, where)), files);
+    }));
+}
 
 test('commands recording photos at the same time all keep their record', () => {
   const photos = Array.from({ length: 8 }, (_, i) => photo(`${i}AAAAAAA-0000-4000-8000-000000000001`, `DSC0000${i}.JPG`));

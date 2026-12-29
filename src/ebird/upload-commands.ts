@@ -56,7 +56,10 @@ export async function packCommand(config: Config, argv: string[]): Promise<void>
   }
 }
 
-/** Writes work/<checklist>/: `upload/` with full-size files, `manifest.json`, and sheets to approve. */
+/**
+ * Writes work/<checklist>/: `upload/` with full-size files, `manifest.json`, and sheets to approve.
+ * The last pack's folder is kept beside it.
+ */
 async function writePack(config: Config, checklist: StoredChecklist, frames: PackedFrame[], out: string): Promise<void> {
   const { subId } = checklist;
   const date = checklist.obsDt.slice(0, 10);
@@ -87,7 +90,13 @@ async function writePack(config: Config, checklist: StoredChecklist, frames: Pac
     const source = { originalsDir: config.originalsDir, cacheDir: staging, exportMissing: false };
     const { sheets } = await renderSheets(tiles, source, join(staging, 'sheet'));
 
-    rmSync(out, { recursive: true, force: true });
+    // Moved, never deleted: the last pack may hold photos edited by hand that exist nowhere else.
+    // Said before the swap ends, so a run that stops here still tells where they are.
+    if (existsSync(out)) {
+      const aside = freeName(`${out}-old-do-not-upload`);
+      renameSync(out, aside);
+      console.log(`Moved the last pack to ${aside}`);
+    }
     renameSync(staging, out);
     console.log(`${photos.length} photos of ${new Set(frames.map((f) => f.species)).size} species for ${subId}`);
     for (const sheet of sheets) console.log(`  sheet      ${join(out, basename(sheet))}`);
