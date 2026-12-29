@@ -106,7 +106,8 @@ check, and photos there are public. Add them on the checklist's media page in a
 signed-in browser.
 
 `species-albums` fills a `Bird Species` folder in Photos with one album per
-species. After that, `apply` and `correct` keep it current. They are ordinary
+species. The folder is Plumage's: a photo tagged as another bird leaves an album
+named for this one, and untagged photos you add stay. After that, `apply` and `correct` keep it current. They are ordinary
 albums: Photos cannot create smart albums from a script, and smart albums do not
 sync to iPhone. To pick the best photo of a bird, give it the keyword
 `Website Pick`, or on iPhone add it to the `Website Picks` album in that folder.
