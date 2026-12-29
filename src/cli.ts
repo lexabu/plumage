@@ -15,12 +15,15 @@ import { TaxonomyCache } from './ebird/taxonomy.ts';
 import { ChecklistStore } from './ebird/store.ts';
 import { fetchChecklist, recordChecklist } from './ebird/import.ts';
 import { editPhoto } from './photos/edit.ts';
+import { EDIT_OPTIONS, parseEdit } from './photos/edit-options.ts';
+import { reviewCommand } from './review/commands.ts';
+import { originalsOfCopies } from './review/store.ts';
 import { packCommand, postedCommand } from './ebird/upload-commands.ts';
 import { updateRegister } from './ebird/walks.ts';
 import type { PhotoRecord } from './db/types.ts';
 import {
   bySpecies, pickedUuids, picksBySpecies, planAlbums, writeAlbum,
-  PICK_ALBUM, PICK_KEYWORD, SPECIES_FOLDER,
+  EDITED_KEYWORD, PICK_ALBUM, PICK_KEYWORD, SPECIES_FOLDER,
 } from './photos/albums.ts';
 import { prepareDay, type DayManifest } from './identify/prepare.ts';
 import { applyIdentifications } from './identify/apply.ts';
@@ -48,7 +51,9 @@ Usage
                                    Record photos seen on the checklist's live page,
                                    so pack leaves them out
   plumage edit <in> <out> <x,y,width> [--tone 1.2] [--aspect 4:5]
-                                   Crop, lift shadows and sharpen one photo to share
+                                   Crop, adjust and sharpen one photo to share
+  plumage review                   Edit a duplicate of the photo selected in Photos,
+                                   and add it to Photos once approved
   plumage correct --to <species>   Fix a misidentification in Photos and the database
   plumage survey [--favorite]      List dates still needing identification
   plumage status                   Show species, photo, and location counts
@@ -64,6 +69,7 @@ Configuration (all optional; nothing personal is compiled in)
   PLUMAGE_WALKS            Register of walks, Markdown (default <configDir>/walks.md)
   PLUMAGE_PHOTOS_LIBRARY   .photoslibrary bundle      (default ~/Pictures/Photos Library.photoslibrary)
   PLUMAGE_ALBUM            Default album to scan
+  PLUMAGE_PICK_KEYWORD     Your own keyword for a pick; outranks "Website Pick"
   EBIRD_API_KEY            eBird API key              (optional; grounding is additive)
   EBIRD_DISPLAY_NAME       Your eBird display name
   ANTHROPIC_API_KEY        Required for identification
@@ -274,19 +280,10 @@ async function walkCommand(config: Config, argv: string[]): Promise<void> {
 }
 
 async function editCommand(argv: string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args: argv,
-    options: { tone: { type: 'string', default: '1' }, aspect: { type: 'string' } },
-    allowPositionals: true,
-  });
+  const { values, positionals } = parseArgs({ args: argv, options: EDIT_OPTIONS, allowPositionals: true });
   const [source, out, crop] = positionals;
-  const [x, y, width] = (crop ?? '').split(',').map(Number);
-  if (!source || !out || x === undefined || y === undefined || width === undefined) {
-    throw new Error('Usage: plumage edit <in> <out> <x,y,width> [--tone 1.2] [--aspect 4:5]');
-  }
-  const [w, h] = (values.aspect ?? '').split(':').map(Number);
-  if (values.aspect && !(w! > 0 && h! > 0)) throw new Error('--aspect looks like 4:5');
-  await editPhoto(source, out, { x, y, width, tone: Number(values.tone), ...(values.aspect ? { aspect: w! / h! } : {}) });
+  if (!source || !out || !crop) throw new Error('Usage: plumage edit <in> <out> <x,y,width> [--tone 1.2] [--aspect 4:5]');
+  await editPhoto(source, out, parseEdit(crop, values));
   console.log(out);
 }
 
@@ -735,7 +732,10 @@ function refreshSpeciesAlbums(config: Config): void {
 function picksCommand(config: Config): void {
   withTaggedPhotos(config, (library, photos) => {
     const picked = pickedUuids(library);
-    const picks = picksBySpecies(photos, picked);
+    const chosen = config.pickKeyword ? library.withKeyword(config.pickKeyword) : new Set<string>();
+    const { picks, untagged } = picksBySpecies(library.select({}), photos, {
+      picked, chosen, edited: library.withKeyword(EDITED_KEYWORD), originals: originalsOfCopies(config.configDir),
+    });
     for (const [name, group] of picks) {
       for (const { originalFilename, uuid } of group) console.log(`${name} | ${originalFilename} | ${uuid}`);
     }
@@ -744,10 +744,8 @@ function picksCommand(config: Config): void {
     console.log(`${picks.size} of ${bySpecies(photos).size} species have a pick.`);
     const several = [...picks].filter(([, group]) => group.length > 1).map(([name]) => name);
     if (several.length > 0) console.log(`More than one pick: ${several.join(', ')}`);
-    const tagged = new Set(photos.map((p) => p.uuid));
-    const untagged = [...picked].filter((uuid) => !tagged.has(uuid));
     if (untagged.length > 0) console.log(`Picked but not tagged with a species: ${untagged.join(', ')}`);
-    if (picked.size === 0) console.log(`Add the keyword "${PICK_KEYWORD}", or add photos to the album "${PICK_ALBUM}".`);
+    if (picked.size + chosen.size === 0) console.log(`Add the keyword "${config.pickKeyword ?? PICK_KEYWORD}", or add photos to the album "${PICK_ALBUM}".`);
   });
 }
 
@@ -829,6 +827,9 @@ async function main(): Promise<void> {
       break;
     case 'edit':
       await editCommand(rest);
+      break;
+    case 'review':
+      await reviewCommand(config, rest);
       break;
     case 'prepare':
       await prepareCommand(config, rest);

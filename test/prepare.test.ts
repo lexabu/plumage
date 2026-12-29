@@ -21,7 +21,7 @@ test('a form on the checklist becomes its species, and every frame is listed', (
     });
     const asset = (uuid: string, time: string) => ({
       uuid, filename: '', directory: null, originalFilename: null, takenAt: `2020-01-01 ${time}`,
-      latitude: null, longitude: null, description: null, favorite: false,
+      createdAt: 0, latitude: null, longitude: null, description: null, favorite: false,
     });
     const day = prepareDay('2020-01-01', ['09:00:00', '09:00:30', '09:01:00', '09:01:30', '16:00:00'].map((t, i) => asset(String(i), t)), store);
     assert.deepEqual(day.candidates.map((c) => [c.commonName, c.scientificName]), [['Rock Pigeon', 'Columba livia']]);
@@ -49,7 +49,7 @@ test('a burst across two checklists takes each place from its own', () => {
     walk('S000000000', 'South', 2, '2020-01-01 10:00');
     const asset = (uuid: string, time: string) => ({
       uuid, filename: '', directory: null, originalFilename: null, takenAt: `2020-01-01 ${time}`,
-      latitude: null, longitude: null, description: null, favorite: false,
+      createdAt: 0, latitude: null, longitude: null, description: null, favorite: false,
     });
     const day = prepareDay('2020-01-01', [asset('a', '09:59:40'), asset('b', '10:00:25')], store);
     assert.deepEqual(
@@ -76,7 +76,7 @@ test('a photo taken during a group walk goes to the walk, never to a solo or Mer
     put('after', '10:05', 1, 1);
     const taken = ['08:45:00', '10:06:00'].map((time, i) => ({
       uuid: String(i), filename: '', directory: null, originalFilename: null, takenAt: `2020-01-01 ${time}`,
-      latitude: null, longitude: null, description: null, favorite: false,
+      createdAt: 0, latitude: null, longitude: null, description: null, favorite: false,
     }));
     const day = prepareDay('2020-01-01', taken, store);
     assert.deepEqual(day.clusters.map((c) => c.ebirdSubId), ['walk', 'after']);

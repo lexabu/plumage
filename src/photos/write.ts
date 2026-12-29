@@ -13,7 +13,7 @@
  * regardless.
  */
 
-import { execFileSync } from 'node:child_process';
+import { osascript } from './osascript.ts';
 
 export interface PhotoWrite {
   /** Apple Photos asset UUID. */
@@ -77,18 +77,13 @@ export function writePhotos(writes: PhotoWrite[]): WriteResult {
       return [w.uuid, w.description, located ? String(w.latitude) : '', located ? String(w.longitude) : ''];
     });
     try {
-      const output = execFileSync('/usr/bin/osascript', ['-e', SCRIPT, ...args], {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: 30_000 + 5_000 * batch.length,
-      });
+      const output = osascript(SCRIPT, args, 30_000 + 5_000 * batch.length);
       for (const line of output.split('\n').filter(Boolean)) {
         const [uuid = '', message = ''] = line.split('\t');
         failures.push({ uuid, message });
       }
     } catch (error) {
-      const stderr = (error as { stderr?: string }).stderr?.trim();
-      const message = stderr || (error as Error).message;
+      const { message } = error as Error;
       failures.push(...batch.map((w) => ({ uuid: w.uuid, message })));
     }
   }
