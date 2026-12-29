@@ -22,6 +22,22 @@ export interface PackedFrame {
   checkId: boolean;
 }
 
+/**
+ * Photos belong on the list for the walk they were taken on. Throws for a list
+ * saved by Merlin, and for a solo list on a day that has a group walk.
+ */
+export function requireWalkList(checklist: StoredChecklist, sameDay: StoredChecklist[], ownOuting: boolean): void {
+  if (checklist.merlin) throw new Error(`${checklist.subId} is a bird saved in Merlin, not a walk. Use the walk's checklist`);
+  if (ownOuting || isGroup(checklist)) return;
+  const walks = sameDay.filter(isGroup);
+  if (walks.length > 0) {
+    const list = walks.map((w) => `${w.subId} (${w.locationName}, ${w.obsDt.slice(11)}, ${w.numObservers} people)`).join(', ');
+    throw new Error(`${checklist.subId} is a solo list, and that day has a group walk: ${list}. Use that one, or pass --own-outing if these photos are from a separate trip`);
+  }
+}
+
+const isGroup = (c: StoredChecklist): boolean => (c.numObservers ?? 1) > 1;
+
 export function packFrames(checklist: StoredChecklist, photos: PhotoRecord[], names: string[]): PackedFrame[] {
   const rows = Map.groupBy(checklist.species.map((s) => s.commonName), speciesOnly);
   const tagged = photos.filter((p) => p.ebirdSubId === checklist.subId);

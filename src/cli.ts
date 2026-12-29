@@ -14,7 +14,8 @@ import { EbirdClient, normalizeSubId } from './ebird/client.ts';
 import { TaxonomyCache } from './ebird/taxonomy.ts';
 import { ChecklistStore } from './ebird/store.ts';
 import { fetchChecklist, recordChecklist } from './ebird/import.ts';
-import { packFrames } from './ebird/pack.ts';
+import { editPhoto } from './photos/edit.ts';
+import { packFrames, requireWalkList } from './ebird/pack.ts';
 import { updateRegister } from './ebird/walks.ts';
 import { prepareDay, type DayManifest } from './identify/prepare.ts';
 import { applyIdentifications } from './identify/apply.ts';
@@ -37,7 +38,9 @@ Usage
                                    Render whole frames, or a closer crop of one
   plumage apply --date <date>      Write reviewed identifications back to Photos
                                    (--location/--lat/--lon for ungrounded days)
-  plumage pack <id|url> <frame>... Gather tagged photos to add to a checklist
+  plumage pack <id|url> <frame>... Gather tagged photos to add to the walk's checklist
+  plumage edit <in> <out> <x,y,width> [--tone 1.2] [--aspect 4:5]
+                                   Crop, lift shadows and sharpen one photo to share
   plumage correct --to <species>   Fix a misidentification in Photos and the database
   plumage survey [--favorite]      List dates still needing identification
   plumage status                   Show species, photo, and location counts
@@ -261,11 +264,14 @@ async function walkCommand(config: Config, argv: string[]): Promise<void> {
 
 /** Writes work/<checklist>/: `upload/` with full-size files, `manifest.json`, and sheets to approve. */
 async function packCommand(config: Config, argv: string[]): Promise<void> {
-  const [input, ...names] = argv;
-  if (!input || names.length === 0) throw new Error('Usage: plumage pack <checklist-id-or-url> <frame>...');
+  const { values, positionals } = parseArgs({ args: argv, options: { 'own-outing': { type: 'boolean', default: false } }, allowPositionals: true });
+  const [input, ...names] = positionals;
+  if (!input || names.length === 0) throw new Error('Usage: plumage pack <checklist-id-or-url> <frame>... [--own-outing]');
   const subId = normalizeSubId(input);
-  const checklist = ChecklistStore.load(config.configDir).get(subId);
+  const store = ChecklistStore.load(config.configDir);
+  const checklist = store.get(subId);
   if (!checklist) throw new Error(`${subId} is not imported. Run: plumage walk --checklist ${subId}`);
+  requireWalkList(checklist, store.onDate(checklist.obsDt.slice(0, 10)), values['own-outing']);
   const frames = packFrames(checklist, loadDatabase(config.databasePath).photos, names);
 
   const date = checklist.obsDt.slice(0, 10);
@@ -304,6 +310,23 @@ async function packCommand(config: Config, argv: string[]): Promise<void> {
     library.close();
     rmSync(staging, { recursive: true, force: true });
   }
+}
+
+async function editCommand(argv: string[]): Promise<void> {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    options: { tone: { type: 'string', default: '1' }, aspect: { type: 'string' } },
+    allowPositionals: true,
+  });
+  const [source, out, crop] = positionals;
+  const [x, y, width] = (crop ?? '').split(',').map(Number);
+  if (!source || !out || x === undefined || y === undefined || width === undefined) {
+    throw new Error('Usage: plumage edit <in> <out> <x,y,width> [--tone 1.2] [--aspect 4:5]');
+  }
+  const [w, h] = (values.aspect ?? '').split(':').map(Number);
+  if (values.aspect && !(w! > 0 && h! > 0)) throw new Error('--aspect looks like 4:5');
+  await editPhoto(source, out, { x, y, width, tone: Number(values.tone), ...(values.aspect ? { aspect: w! / h! } : {}) });
+  console.log(out);
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -779,6 +802,9 @@ async function main(): Promise<void> {
       break;
     case 'pack':
       await packCommand(config, rest);
+      break;
+    case 'edit':
+      await editCommand(rest);
       break;
     case 'prepare':
       await prepareCommand(config, rest);

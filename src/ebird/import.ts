@@ -67,6 +67,7 @@ export async function fetchChecklist(
     ...(checklist.userDisplayName
       ? { userDisplayName: checklist.userDisplayName }
       : {}),
+    ...(checklist.projId === 'EBIRD_MERLIN' ? { merlin: true as const } : {}),
     species,
     importedAt: new Date().toISOString(),
   };

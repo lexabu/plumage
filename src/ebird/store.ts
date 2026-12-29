@@ -24,6 +24,8 @@ export interface StoredChecklist {
   durationHrs?: number;
   numObservers?: number;
   userDisplayName?: string;
+  /** Saved by the Merlin app: one bird, not a walk, and hidden from public eBird. */
+  merlin?: true;
   /** Species on the checklist, resolved through taxonomy. */
   species: {
     speciesCode: string;
