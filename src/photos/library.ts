@@ -258,7 +258,8 @@ export class PhotosLibrary {
   }
 
   /**
-   * Assets in a named album.
+   * Assets in a named album. Photos keeps deleted photos in the album's join
+   * table until the trash empties, so they are filtered out here.
    *
    * Smart albums compute their contents at display time and have no join-table
    * rows, so they cannot be read this way; the caller is told to filter
@@ -266,7 +267,7 @@ export class PhotosLibrary {
    */
   album(title: string): PhotoAsset[] {
     const album = this.#db
-      .prepare('SELECT Z_PK, ZKIND FROM ZGENERICALBUM WHERE ZTITLE = ?')
+      .prepare('SELECT Z_PK, ZKIND FROM ZGENERICALBUM WHERE ZTITLE = ? AND ZTRASHEDSTATE = 0')
       .get(title) as unknown as { Z_PK: number; ZKIND: number } | undefined;
 
     if (!album) {
@@ -281,7 +282,7 @@ export class PhotosLibrary {
       .prepare(
         `${this.#assetSelect()}
          JOIN ${join.table} J ON J.${join.assetCol} = A.Z_PK
-         WHERE J.${join.albumCol} = ?
+         WHERE J.${join.albumCol} = ? AND A.ZTRASHEDSTATE = 0
          ORDER BY A.ZDATECREATED`,
       )
       .all(album.Z_PK) as unknown as AssetRow[];

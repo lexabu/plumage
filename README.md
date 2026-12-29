@@ -24,7 +24,7 @@ macOS only — it reads the Photos library directly.
 
 ## Install
 
-Requires Node 20+ and macOS.
+Requires Node 22+ and macOS.
 
 ```bash
 git clone https://github.com/lexabu/plumage.git
@@ -49,8 +49,12 @@ npm run plumage -- rebuild-db
 # Import a bird walk's checklist (bare id or full URL both work)
 npm run plumage -- ebird import https://ebird.org/checklist/S000000000
 
-# Group a day into encounters and render frames to look at
+# Group a day, or every day in an album, into encounters and render sheets
 npm run plumage -- prepare --date 2026-08-23 --prefix DSC
+npm run plumage -- prepare --album "Spring walk"
+
+# Look closer at frames the sheets do not settle: whole, or 500 px around a point
+npm run plumage -- look --date 2026-08-23 DSC00010 DSC00020@0.4,0.6,500
 
 # Write reviewed identifications back to Photos
 npm run plumage -- apply --date 2026-08-23
@@ -59,17 +63,29 @@ npm run plumage -- apply --date 2026-08-23
 npm run plumage -- status
 ```
 
-`prepare` writes a manifest and a set of downscaled frames. `apply` reads that
-manifest plus an identifications file and writes descriptions and GPS to
-Photos. Identification sits between the two, so you can review before anything
-touches your library — `apply --dry-run` shows exactly what would be written.
+`prepare` writes a manifest and contact sheets: every frame, a dozen to a sheet,
+each cropped to where the camera focused (Sony bodies record it; other photos
+show whole). `apply` reads the manifest plus `<date>-ids.txt` and writes
+descriptions and GPS to Photos. Identification sits between the two, one line
+per bird:
+
+```
+// frames | species | sex | confidence | note
+#5 | Ruby-crowned Kinglet | unknown | high | Broken white eye ring.
+DSC00010..DSC00014, DSC00020 | Northern Cardinal | female | high | Red bill.
+DSC00031 | Snowy Egret (Egretta thula) | unknown | high | Yellow feet.
+```
+
+`#5` is a whole encounter. A species on the day's checklist needs only its
+common name; any other needs the scientific name too, and is flagged. Leave a
+frame out when you cannot name the bird. `apply --dry-run` shows exactly what
+would be written.
 
 Useful flags on `prepare`:
 
 | Flag | Effect |
 |---|---|
 | `--prefix DSC` | Only photos whose original filename starts with this. Repeatable. |
-| `--samples N` | Frames to render per encounter. Default 3 (first, middle, last). |
 | `--gap N` | Seconds between frames that starts a new encounter. Default 60. |
 | `--export-missing` | Pull iCloud-only originals down through Photos. |
 | `--undescribed-only` | Skip photos that already have a description. |
@@ -81,9 +97,8 @@ frames of one bird is one identification, not forty. That is also the unit a
 sighting id names.
 
 Clustering is on time alone and does not assume one species per encounter: the
-camera swings between subjects and ponds hold mixed flocks. Sample several
-frames before applying a name to a whole group, and split a mixed encounter by
-listing specific `uuids` on an identification.
+camera swings between subjects and ponds hold mixed flocks. Every frame is on a
+sheet, so look at all of them, and split a mixed encounter by naming frames.
 
 A checklist supplies a **candidate species list**, a location, and official
 four-letter banding codes. It is a prior, never ground truth — a checklist
@@ -124,7 +139,7 @@ The repository holds code and docs. Everything identifying lives in
 | `checklists.json` | imported checklists — submission ids reveal where you were |
 | `locations.json` | your birding locations |
 | `ebird-taxonomy.json` | cached taxonomy |
-| `work/` | manifests and rendered frames |
+| `work/` | manifests, contact sheets and identifications |
 
 `npm run privacy-check` scans tracked files for anything identifying. It
 derives the terms it searches for from that local data rather than hardcoding

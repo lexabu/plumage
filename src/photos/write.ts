@@ -29,67 +29,69 @@ export interface WriteResult {
 }
 
 /**
- * Applies one photo's description and, when supplied, its coordinates.
+ * Applies a run of photos in one process: starting `osascript` costs far more
+ * than the write itself. Each photo has its own `try`, so a deleted asset does
+ * not abandon the rest. Returns one `uuid<TAB>message` line per failure.
  *
  * Photos identifies media items by UUID without the file extension.
  */
 const SCRIPT = `
 on run argv
-  set assetId to item 1 of argv
-  set newDescription to item 2 of argv
-  set latText to item 3 of argv
-  set lonText to item 4 of argv
-
-  tell application "Photos"
-    set p to media item id assetId
-    set description of p to newDescription
-    if latText is not "" then
-      set location of p to {latText as real, lonText as real}
-    end if
-  end tell
+  set failures to ""
+  repeat with i from 1 to (count of argv) by 4
+    set assetId to item i of argv
+    set latText to item (i + 2) of argv
+    try
+      tell application "Photos"
+        set p to media item id assetId
+        set description of p to item (i + 1) of argv
+        if latText is not "" then
+          set location of p to {latText as real, (item (i + 3) of argv) as real}
+        end if
+      end tell
+    on error message
+      set failures to failures & assetId & tab & message & linefeed
+    end try
+  end repeat
+  return failures
 end run
 `;
+
+const PHOTOS_PER_PROCESS = 50;
 
 /**
  * Writes a batch of photos.
  *
- * Each photo is a separate `osascript` invocation so that one failure — a
- * deleted asset, a UUID Photos will not resolve — does not abandon the rest of
- * the batch. Failures are collected and returned rather than thrown, because a
- * partial write still needs to be recorded accurately in the database.
+ * Failures are collected and returned rather than thrown, because a partial
+ * write still needs to be recorded accurately in the database. When a whole
+ * process dies, every photo it held counts as failed: some may have been
+ * written, and writing them again is harmless.
  */
 export function writePhotos(writes: PhotoWrite[]): WriteResult {
-  const result: WriteResult = { written: 0, failures: [] };
+  const failures: WriteResult['failures'] = [];
 
-  for (const write of writes) {
-    const hasCoordinates =
-      write.latitude !== undefined &&
-      write.longitude !== undefined &&
-      Number.isFinite(write.latitude) &&
-      Number.isFinite(write.longitude);
-
+  for (let start = 0; start < writes.length; start += PHOTOS_PER_PROCESS) {
+    const batch = writes.slice(start, start + PHOTOS_PER_PROCESS);
+    const args = batch.flatMap((w) => {
+      const located = Number.isFinite(w.latitude) && Number.isFinite(w.longitude);
+      return [w.uuid, w.description, located ? String(w.latitude) : '', located ? String(w.longitude) : ''];
+    });
     try {
-      execFileSync(
-        '/usr/bin/osascript',
-        [
-          '-e',
-          SCRIPT,
-          write.uuid,
-          write.description,
-          hasCoordinates ? String(write.latitude) : '',
-          hasCoordinates ? String(write.longitude) : '',
-        ],
-        { stdio: ['ignore', 'ignore', 'pipe'], timeout: 30_000 },
-      );
-      result.written += 1;
-    } catch (error) {
-      const stderr = (error as { stderr?: Buffer }).stderr?.toString().trim();
-      result.failures.push({
-        uuid: write.uuid,
-        message: stderr || (error as Error).message,
+      const output = execFileSync('/usr/bin/osascript', ['-e', SCRIPT, ...args], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 30_000 + 5_000 * batch.length,
       });
+      for (const line of output.split('\n').filter(Boolean)) {
+        const [uuid = '', message = ''] = line.split('\t');
+        failures.push({ uuid, message });
+      }
+    } catch (error) {
+      const stderr = (error as { stderr?: string }).stderr?.trim();
+      const message = stderr || (error as Error).message;
+      failures.push(...batch.map((w) => ({ uuid: w.uuid, message })));
     }
   }
 
-  return result;
+  return { written: writes.length - failures.length, failures };
 }

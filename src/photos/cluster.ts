@@ -8,8 +8,8 @@
  *
  * Clustering is on capture time alone. That deliberately does not assume one
  * species per cluster: the camera swings between subjects, and ponds hold mixed
- * flocks. Callers must confirm a cluster is single-species by sampling more
- * than one frame before applying an identification to the whole group.
+ * flocks. Callers must confirm a cluster is single-species by looking at every
+ * frame before applying an identification to the whole group.
  */
 
 import type { PhotoAsset } from './library.ts';
@@ -61,20 +61,4 @@ export function clusterByTime(
     startedAt: group[0]!.takenAt,
     endedAt: group[group.length - 1]!.takenAt,
   }));
-}
-
-/**
- * Picks frames to look at from a cluster: first, middle, and last, so a cluster
- * that drifts onto a second bird shows it rather than hiding behind one frame.
- * Returns every frame when the cluster is smaller than the sample size.
- */
-export function sampleFrames(cluster: Cluster, count = 3): PhotoAsset[] {
-  const { assets } = cluster;
-  if (assets.length <= count) return [...assets];
-
-  const picks = new Set<number>();
-  for (let i = 0; i < count; i += 1) {
-    picks.add(Math.round((i * (assets.length - 1)) / (count - 1)));
-  }
-  return [...picks].sort((a, b) => a - b).map((i) => assets[i]!);
 }

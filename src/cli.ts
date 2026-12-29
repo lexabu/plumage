@@ -7,6 +7,7 @@ import { join, dirname } from 'node:path';
 
 import { loadConfig, type Config } from './config/config.ts';
 import { PhotosLibrary } from './photos/library.ts';
+import { renderSheets, type Region, type SheetFrame, type SheetSource } from './photos/sheets.ts';
 import { loadDatabase, saveDatabase, summarize, speciesCounts } from './db/database.ts';
 import { rebuildFromAssets } from './db/rebuild.ts';
 import { EbirdClient } from './ebird/client.ts';
@@ -14,7 +15,8 @@ import { TaxonomyCache } from './ebird/taxonomy.ts';
 import { ChecklistStore } from './ebird/store.ts';
 import { importChecklist } from './ebird/import.ts';
 import { prepareDay, type DayManifest } from './identify/prepare.ts';
-import { applyIdentifications, type Identification } from './identify/apply.ts';
+import { applyIdentifications } from './identify/apply.ts';
+import { frameName, parseIdentifications } from './identify/ids.ts';
 import { applyCorrection } from './identify/correct.ts';
 import { assignSightingIds, deriveProvisionalCode } from './db/sighting.ts';
 
@@ -25,7 +27,10 @@ Usage
   plumage ebird import <id|url>    Import an eBird checklist to ground identifications
   plumage ebird list               Show imported checklists
   plumage ebird resolve            Backfill official banding codes from taxonomy
-  plumage prepare --date <date>    Group a day into encounters and render frames
+  plumage prepare --date <date> | --album <title>
+                                   Group each day into encounters and render sheets
+  plumage look --date <date> <frame>[@x,y,width]...
+                                   Render whole frames, or a closer crop of one
   plumage apply --date <date>      Write reviewed identifications back to Photos
                                    (--location/--lat/--lon for ungrounded days)
   plumage correct --to <species>   Fix a misidentification in Photos and the database
@@ -233,15 +238,39 @@ async function ebirdCommand(config: Config, argv: string[]): Promise<void> {
   console.log(`Wrote ${store.path}`);
 }
 
-function prepareCommand(config: Config, argv: string[]): void {
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function requireDate(date: string | undefined): string {
+  if (!date || !DATE.test(date)) throw new Error('Pass --date YYYY-MM-DD');
+  return date;
+}
+
+const manifestFile = (config: Config, date: string): string =>
+  join(config.configDir, 'work', `${date}-manifest.json`);
+
+function loadManifest(path: string, date: string): DayManifest {
+  if (!existsSync(path)) {
+    throw new Error(`No manifest at ${path}. Run: plumage prepare --date ${date}`);
+  }
+  return JSON.parse(readFileSync(path, 'utf8')) as DayManifest;
+}
+
+function sheetSource(config: Config, date: string, exportMissing: boolean): SheetSource {
+  return {
+    originalsDir: config.originalsDir,
+    cacheDir: join(config.configDir, 'work', date, 'originals'),
+    exportMissing,
+  };
+}
+
+async function prepareCommand(config: Config, argv: string[]): Promise<void> {
   const { values } = parseArgs({
     args: argv,
     options: {
       date: { type: 'string' },
+      album: { type: 'string' },
       prefix: { type: 'string', multiple: true },
       gap: { type: 'string' },
-      samples: { type: 'string' },
-      out: { type: 'string' },
       favorite: { type: 'boolean', default: false },
       camera: { type: 'string' },
       'export-missing': { type: 'boolean', default: false },
@@ -249,52 +278,105 @@ function prepareCommand(config: Config, argv: string[]): void {
     },
     allowPositionals: false,
   });
-
-  const date = values.date;
-  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    throw new Error('Pass --date YYYY-MM-DD');
+  if (values.album && (values.prefix || values.favorite || values.camera)) {
+    throw new Error('--album already picks the photos; drop --prefix, --favorite and --camera');
   }
 
   const library = PhotosLibrary.open(config.photosDatabase);
   try {
-    const manifest = prepareDay({
-      library,
-      store: ChecklistStore.load(config.configDir),
-      date,
-      originalsDir: config.originalsDir,
-      workDir: join(config.configDir, 'work'),
-      ...(values.prefix ? { filenamePrefixes: values.prefix } : {}),
-      ...(values.gap ? { gapSeconds: Number(values.gap) } : {}),
-      ...(values.samples ? { samplesPerCluster: Number(values.samples) } : {}),
-      ...(values.favorite ? { favorite: true } : {}),
-      ...(values.camera ? { cameraModel: values.camera } : {}),
-      ...(values['export-missing'] ? { exportMissing: true } : {}),
-      ...(values['undescribed-only'] ? { undescribedOnly: true } : {}),
-    });
+    let assets = values.album
+      ? library.album(values.album)
+      : library.select({
+          date: requireDate(values.date),
+          favorite: values.favorite,
+          ...(values.prefix ? { filenamePrefixes: values.prefix } : {}),
+          ...(values.camera ? { cameraModel: values.camera } : {}),
+        });
+    if (values.date) assets = assets.filter((a) => a.takenAt.startsWith(requireDate(values.date)));
+    if (values['undescribed-only']) assets = assets.filter((a) => !a.description?.trim());
+    if (assets.length === 0) throw new Error('No photos match.');
 
-    const outputPath =
-      values.out ?? join(config.configDir, 'work', `${date}-manifest.json`);
-    mkdirSync(dirname(outputPath), { recursive: true });
-    writeFileSync(outputPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+    // An album can span outings, and each day has its own place and checklist.
+    const days = Map.groupBy(assets, (a) => a.takenAt.slice(0, 10));
+    const store = ChecklistStore.load(config.configDir);
+    for (const [date, dayAssets] of days) {
+      const manifest = prepareDay(date, dayAssets, store, values.gap ? Number(values.gap) : undefined);
+      const outputPath = manifestFile(config, date);
+      mkdirSync(join(config.configDir, 'work', date), { recursive: true });
+      writeFileSync(outputPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 
-    console.log(`${manifest.date}: ${manifest.photoCount} photos in ${manifest.clusterCount} encounters`);
-    if (manifest.locationName) {
-      console.log(`  location   ${manifest.locationName}`);
-    }
-    if (manifest.ungrounded) {
-      console.log('  checklist  none for this date — identification is ungrounded,');
-      console.log('             and the location must come from GPS or from you');
-    } else {
-      console.log(`  candidates ${manifest.candidates.length} species from your checklist(s)`);
-    }
-    if (manifest.missingOriginals.length > 0) {
-      console.log(
-        `  missing    ${manifest.missingOriginals.length} original(s) not downloaded locally`,
+      const byUuid = new Map(dayAssets.map((a) => [a.uuid, a]));
+      const { sheets, missing } = await renderSheets(
+        manifest.clusters.flatMap((cluster) =>
+          cluster.frames.map((f): SheetFrame => ({
+            asset: byUuid.get(f.uuid)!,
+            label: `#${cluster.index}  ${frameName(f.originalFilename ?? f.uuid)}  ${f.takenAt.slice(11)}`,
+            view: 'focus',
+          })),
+        ),
+        sheetSource(config, date, values['export-missing']),
+        join(config.configDir, 'work', date, 'sheet'),
       );
+
+      console.log(`${date}: ${manifest.photoCount} photos in ${manifest.clusterCount} encounters`);
+      if (manifest.locationName) console.log(`  location   ${manifest.locationName}`);
+      if (manifest.ungrounded) {
+        console.log('  checklist  none for this date — identification is ungrounded,');
+        console.log('             and the location must come from GPS or from you');
+      } else {
+        console.log(`  checklist  ${manifest.candidates.map((c) => c.commonName).join(', ')}`);
+      }
+      if (missing.length > 0) {
+        console.log(`  missing    ${missing.length} original(s) not downloaded; use --export-missing`);
+      }
+      for (const sheet of sheets) console.log(`  sheet      ${sheet}`);
+      console.log(`  write      ${join(config.configDir, 'work', `${date}-ids.txt`)}`);
     }
-    console.log(`  thumbnails ${manifest.thumbnailDir}`);
     console.log('');
-    console.log(`Wrote ${outputPath}`);
+    console.log('One line per bird: frames | species | sex | confidence | note');
+  } finally {
+    library.close();
+  }
+}
+
+/** `NAME` is the whole frame; `NAME@0.4,0.6,500` is 500 px around that point. */
+function parseLook(spec: string): { name: string; view: 'full' | Region } {
+  const [name, region] = spec.split('@') as [string, string?];
+  if (region === undefined) return { name, view: 'full' };
+  const [x, y, width] = region.split(',').map(Number) as [number, number?, number?];
+  if (!(x >= 0 && x <= 1) || !(y! >= 0 && y! <= 1) || !(width! > 0)) {
+    throw new Error(`Write a closer look as NAME@x,y,width with x and y from 0 to 1 (got "${spec}")`);
+  }
+  return { name, view: { x, y: y!, width: width! } };
+}
+
+async function lookCommand(config: Config, argv: string[]): Promise<void> {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    options: { date: { type: 'string' } },
+    allowPositionals: true,
+  });
+  const date = requireDate(values.date);
+  if (positionals.length === 0) throw new Error('Name at least one frame');
+
+  const manifest = loadManifest(manifestFile(config, date), date);
+  const library = PhotosLibrary.open(config.photosDatabase);
+  try {
+    const byUuid = new Map(library.select({ date }).map((a) => [a.uuid, a]));
+    const inManifest = manifest.clusters.flatMap((c) => c.frames);
+    const frames = positionals.map((spec): SheetFrame => {
+      const { name, view } = parseLook(spec);
+      const frame = inManifest.find((f) => frameName(f.originalFilename ?? f.uuid) === frameName(name));
+      const asset = frame && byUuid.get(frame.uuid);
+      if (!asset) throw new Error(`No frame ${name} on ${date}`);
+      return { asset, label: spec, view };
+    });
+    const { sheets } = await renderSheets(
+      frames,
+      sheetSource(config, date, false),
+      join(config.configDir, 'work', date, 'look'),
+    );
+    for (const sheet of sheets) console.log(sheet);
   } finally {
     library.close();
   }
@@ -316,27 +398,11 @@ function applyCommand(config: Config, argv: string[]): void {
     allowPositionals: false,
   });
 
-  const date = values.date;
-  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    throw new Error('Pass --date YYYY-MM-DD');
-  }
-
-  const manifestPath =
-    values.manifest ?? join(config.configDir, 'work', `${date}-manifest.json`);
-  const idsPath =
-    values.ids ?? join(config.configDir, 'work', `${date}-identifications.json`);
-
-  if (!existsSync(manifestPath)) {
-    throw new Error(`No manifest at ${manifestPath}. Run: plumage prepare --date ${date}`);
-  }
-  if (!existsSync(idsPath)) {
-    throw new Error(`No identifications at ${idsPath}`);
-  }
-
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as DayManifest;
-  const file = JSON.parse(readFileSync(idsPath, 'utf8')) as {
-    identifications: Identification[];
-  };
+  const date = requireDate(values.date);
+  const manifest = loadManifest(values.manifest ?? manifestFile(config, date), date);
+  const idsPath = values.ids ?? join(config.configDir, 'work', `${date}-ids.txt`);
+  if (!existsSync(idsPath)) throw new Error(`No identifications at ${idsPath}`);
+  const { identifications, untagged } = parseIdentifications(readFileSync(idsPath, 'utf8'), manifest);
 
   // A day with no checklist has no location in its manifest. Supplying one here
   // is the third location source: the answer is written into the registry, so
@@ -368,15 +434,15 @@ function applyCommand(config: Config, argv: string[]): void {
   }
 
   const database = loadDatabase(config.databasePath);
-  const report = applyIdentifications(manifest, file.identifications, database, {
+  const report = applyIdentifications(manifest, identifications, database, {
     dryRun: values['dry-run'],
   });
 
   console.log(`${date}  ${manifest.locationName ?? 'location unknown'}`);
   console.log(`  clusters applied  ${report.clustersApplied}`);
   console.log(`  photos written    ${report.photosWritten}`);
-  if (report.unidentified.length > 0) {
-    console.log(`  unidentified      clusters ${report.unidentified.join(', ')} (left untouched)`);
+  if (untagged.length > 0) {
+    console.log(`  not named         ${untagged.join(', ')} (left untouched)`);
   }
   if (report.offChecklist.length > 0) {
     console.log('  off checklist:');
@@ -625,7 +691,10 @@ async function main(): Promise<void> {
       await ebirdCommand(config, rest);
       break;
     case 'prepare':
-      prepareCommand(config, rest);
+      await prepareCommand(config, rest);
+      break;
+    case 'look':
+      await lookCommand(config, rest);
       break;
     case 'apply':
       applyCommand(config, rest);
