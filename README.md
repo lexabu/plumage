@@ -104,7 +104,9 @@ before this check need one `ebird import` to be recognized as Merlin's.
 `pack` also refuses a frame that was not tagged against the checklist or whose
 species is not on it. It writes full-size copies, with any edits made in Photos
 and without the captions, to `work/<checklist>/upload/`,
-named by species, and a sheet to approve. It does not upload: eBird has a bot
+named by species, and a sheet to approve. The last pack's folder is moved to
+`work/<checklist>-old-do-not-upload/`, never deleted, so photos you edited there
+are kept; delete it when you no longer need it. `pack` does not upload: eBird has a bot
 check, and photos there are public. Add them on the checklist's media page in a
 signed-in browser.
 
