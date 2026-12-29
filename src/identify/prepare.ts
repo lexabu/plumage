@@ -53,22 +53,22 @@ export interface DayManifest {
   clusters: PreparedCluster[];
 }
 
+/** eBird names some forms, as in "Rock Pigeon (Feral Pigeon)"; captions name the species. */
+const speciesOnly = (name: string): string => name.replace(/\s*\(.*\)$/, '');
+
 function candidatesFrom(checklists: StoredChecklist[]): CandidateSpecies[] {
   const byName = new Map<string, CandidateSpecies>();
-  for (const checklist of checklists) {
-    for (const species of checklist.species) {
-      if (byName.has(species.commonName)) continue;
-      byName.set(species.commonName, {
-        commonName: species.commonName,
-        scientificName: species.scientificName,
-        bandingCode: species.bandingCode,
-        ...(species.howManyStr ? { howManyStr: species.howManyStr } : {}),
-      });
-    }
+  for (const species of checklists.flatMap((c) => c.species)) {
+    const commonName = speciesOnly(species.commonName);
+    if (byName.has(commonName)) continue;
+    byName.set(commonName, {
+      commonName,
+      scientificName: speciesOnly(species.scientificName),
+      bandingCode: species.bandingCode,
+      ...(species.howManyStr ? { howManyStr: species.howManyStr } : {}),
+    });
   }
-  return [...byName.values()].sort((a, b) =>
-    a.commonName.localeCompare(b.commonName),
-  );
+  return [...byName.values()].sort((a, b) => a.commonName.localeCompare(b.commonName));
 }
 
 export function prepareDay(
