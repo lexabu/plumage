@@ -9,14 +9,17 @@ export const EDIT_OPTIONS = {
   aspect: { type: 'string' },
 } as const;
 
+/** A blank is not a zero. */
+const number = (text: string): number => (text.trim() === '' ? NaN : Number(text));
+
 /** Reads `x,y,width` and the adjustment flags. */
 export function parseEdit(crop: string | undefined, values: Partial<Record<Adjustment | 'aspect', string>>): Edit {
-  const [x, y, width, ...rest] = (crop ?? '').split(',').map(Number);
+  const [x, y, width, ...rest] = (crop ?? '').split(',').map(number);
   if (x === undefined || y === undefined || width === undefined || rest.length > 0) throw new Error('The crop looks like 0.5,0.4,0.3: its centre, then its width');
   const edit: Edit = { x, y, width, tone: ADJUSTMENTS.tone.usual };
   for (const name of names) {
     const value = values[name];
-    if (value !== undefined) edit[name] = value.trim() === '' ? NaN : Number(value);
+    if (value !== undefined) edit[name] = number(value);
   }
   if (values.aspect !== undefined) {
     const [w, h] = values.aspect.split(':').map(Number);

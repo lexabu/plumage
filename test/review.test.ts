@@ -61,25 +61,25 @@ test('a review edits a duplicate, imports only the approved edit, and leaves the
     const exported = readFileSync(join(folder, 'original', `${PHOTO}.jpeg`));
 
     await review(['edit', PHOTO, '0.5,0.5,0.4', '--exposure', '0.3']);
-    assert.match(await review(['edit', PHOTO, '0.5,0.5,0.3', '--warmth=-0.2']), /Edit 2: .*compare-2\.jpg/);
+    assert.match(await review(['edit', PHOTO, '0.5,0.5,0.3', '--warmth=-0.2']), /Edit 2: .*edit-2.compare\.jpg/);
     // Both start from the camera original, which is green; Photos shows an edit that is orange.
     for (const n of [1, 2]) {
-      const { channels } = await sharp(join(folder, `edit-${n}.jpg`)).stats();
+      const { channels } = await sharp(join(folder, `edit-${n}`, 'edit.jpg')).stats();
       assert.ok(channels[1]!.mean > channels[0]!.mean, `edit ${n} started from the original`);
     }
-    const left = await sharp(join(folder, 'compare-2.jpg')).extract({ left: 400, top: 200, width: 50, height: 50 }).toBuffer();
+    const left = await sharp(join(folder, 'edit-2', 'compare.jpg')).extract({ left: 400, top: 200, width: 50, height: 50 }).toBuffer();
     assert.ok((await sharp(left).stats()).channels[0]!.mean > 140, 'the left side is what Photos shows now');
     assert.deepEqual(readFileSync(join(folder, 'original', `${PHOTO}.jpeg`)), exported);
     assert.equal(details(database, COPY), null, 'nothing is imported before approval');
 
-    assert.match(await review(['approve', PHOTO, '--edit', '2']), /Verdin - DSC00001 - edit 2\.jpg[^]*did not change/);
+    assert.match(await review(['approve', PHOTO, '--edit', '2']), /Verdin - DSC00001 - edit 2\.jpg[^]*has the same last edit/);
     assert.deepEqual(details(database, PHOTO), before);
     const copy = details(database, COPY)!;
     assert.deepEqual([copy.takenAt, copy.keywords, copy.description, copy.albums], [before!.takenAt, ['Edited Copy'], null, []]);
-    assert.deepEqual(readFileSync(join(dir, 'imported.jpg')), readFileSync(join(folder, 'edit-2.jpg')));
+    assert.deepEqual(readFileSync(join(dir, 'imported.jpg')), readFileSync(join(folder, 'edit-2', 'edit.jpg')));
 
     await assert.rejects(review(['approve', PHOTO, '--edit', '2']), /already in Photos/);
-    assert.match(await review(['list']), /^Verdin \| DSC00001 \| .*edit-2\.jpg\n$/);
+    assert.match(await review(['list']), /^Verdin \| DSC00001 \| .*edit-2.edit\.jpg\n$/);
     // Starting again keeps the earlier edits, so an approved one is not lost or renumbered.
     await review(['start', PHOTO]);
     assert.match(await review(['edit', PHOTO, '0.5,0.5,0.5']), /Edit 3/);
@@ -120,3 +120,42 @@ test('a changed original or a wrong date is reported, and is never imported twic
     });
   }
 });
+
+test('an import that may have happened is never tried again', async () => {
+  for (const mode of ['no-reply', 'killed']) {
+    await withLibrary({}, async ({ dir, review }) => {
+      await review(['start']);
+      await review(['edit', PHOTO, '0.5,0.5,0.4']);
+      await assert.rejects(review(['approve', PHOTO, '--edit', '1'], { FAKE_IMPORT: mode }));
+      rmSync(join(dir, 'imported.jpg'));
+      await assert.rejects(review(['approve', PHOTO, '--edit', '1']), /may already have this edit. Look for "Verdin - DSC00001 - edit 1\.jpg"/);
+      assert.ok(!existsSync(join(dir, 'imported.jpg')), 'nothing was imported again');
+    });
+  }
+});
+
+test('edits made at the same time each keep their own number, file and settings', () =>
+  withLibrary({}, async ({ dir, review }) => {
+    await review(['start']);
+    const widths = [0.2, 0.3, 0.4, 0.5];
+    const printed = await Promise.all(widths.map((width) => review(['edit', PHOTO, `0.5,0.5,${width}`])));
+    const numbers = printed.map((line) => /Edit (\d+)/.exec(line)![1]!);
+    assert.deepEqual([...numbers].sort(), ['1', '2', '3', '4']);
+    for (const [i, number] of numbers.entries()) {
+      const folder = join(dir, 'work', 'review', PHOTO, `edit-${number}`);
+      assert.equal((await sharp(join(folder, 'edit.jpg')).metadata()).width, Math.round(900 * widths[i]!));
+      assert.equal((JSON.parse(readFileSync(join(folder, 'settings.json'), 'utf8')) as { width: number }).width, widths[i]);
+    }
+  }));
+
+test('a copy is named for the bird as it is captioned now, and a blank in the crop is refused', () =>
+  withLibrary({}, async ({ database, review }) => {
+    await review(['start']);
+    await assert.rejects(review(['edit', PHOTO, '0.5,,0.4']), /fractions/);
+    assert.match(await review(['edit', PHOTO, '0.5,0.5,0.4']), /Edit 2/);
+    await assert.rejects(review(['approve', PHOTO, '--edit', '1']), /finished edits: 2/);
+    const db = new DatabaseSync(database);
+    db.prepare("UPDATE ZASSETDESCRIPTION SET ZLONGDESCRIPTION = 'Bushtit (Psaltriparus minimus)'").run();
+    db.close();
+    assert.match(await review(['approve', PHOTO, '--edit', '2']), /Bushtit - DSC00001 - edit 2\.jpg/);
+  }));

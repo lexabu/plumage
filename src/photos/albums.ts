@@ -5,11 +5,10 @@
  * from a script, and smart albums do not sync to iPhone.
  */
 
-import { execFileSync } from 'node:child_process';
-
 import type { PhotoRecord } from '../db/types.ts';
 import { speciesOnly } from '../identify/prepare.ts';
 import type { PhotoAsset, PhotosLibrary } from './library.ts';
+import { osascript } from './osascript.ts';
 
 export const SPECIES_FOLDER = 'Bird Species';
 /** The keyword that marks a pick. Photos on iPhone has no keywords, so an album does the same job. */
@@ -62,27 +61,32 @@ export interface Pick {
   originalFilename: string | null;
 }
 
-/** A duplicate keeps its original's file name and capture time, so the two count as one shot. */
-const shotOf = (photo: PhotoAsset): string => (photo.originalFilename ? `${photo.originalFilename} ${photo.takenAt}` : photo.uuid);
-
 /**
  * The picks for each species. More than one means the owner still has to choose.
  *
- * A species with a photo in `chosen` ignores its other picks. When a shot and
+ * A species with a photo in `chosen` ignores its other picks. When a photo and
  * its duplicate are both picked they count once, and the edited one is listed.
+ * `originals` names the photo behind each copy Plumage made. A duplicate made in
+ * Photos keeps its original's file name and exact capture time instead.
  */
 export function picksBySpecies(
   assets: PhotoAsset[],
   tagged: PhotoRecord[],
-  marks: { picked: Set<string>; chosen: Set<string>; edited: Set<string> },
+  marks: { picked: Set<string>; chosen: Set<string>; edited: Set<string>; originals: Map<string, string> },
 ): { picks: Map<string, Pick[]>; untagged: string[] } {
   const speciesByUuid = new Map(tagged.map((p) => [p.uuid, speciesOnly(p.commonName)]));
+  const byUuid = new Map(assets.map((a) => [a.uuid, a]));
+  const originalOf = (photo: PhotoAsset) => byUuid.get(marks.originals.get(photo.uuid) ?? photo.uuid) ?? photo;
+  const shotOf = (photo: PhotoAsset) => {
+    const { uuid, originalFilename, createdAt } = originalOf(photo);
+    return originalFilename ? `${originalFilename} ${createdAt}` : uuid;
+  };
   const shots = Map.groupBy(assets.filter((a) => marks.picked.has(a.uuid) || marks.chosen.has(a.uuid)), shotOf);
 
   const found: { species: string; pick: PhotoAsset; chosen: boolean }[] = [];
   const untagged: string[] = [];
   for (const copies of shots.values()) {
-    const species = copies.map((c) => speciesByUuid.get(c.uuid)).find((name) => name !== undefined);
+    const species = copies.map((c) => speciesByUuid.get(c.uuid) ?? speciesByUuid.get(originalOf(c).uuid)).find((name) => name !== undefined);
     const pick = copies.find((c) => marks.edited.has(c.uuid)) ?? copies.find((c) => speciesByUuid.has(c.uuid)) ?? copies[0]!;
     if (species) found.push({ species, pick, chosen: copies.some((c) => marks.chosen.has(c.uuid)) });
     else untagged.push(pick.uuid);
@@ -150,13 +154,13 @@ end run
 /** One message per photo, or for the album itself, that Photos refused. */
 export function writeAlbum(change: AlbumChange): string[] {
   try {
-    const output = execFileSync(
-      '/usr/bin/osascript',
-      ['-e', SCRIPT, SPECIES_FOLDER, change.title, change.replace ? 'replace' : '', ...change.uuids],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 + 2_000 * change.uuids.length },
+    const output = osascript(
+      SCRIPT,
+      [SPECIES_FOLDER, change.title, change.replace ? 'replace' : '', ...change.uuids],
+      60_000 + 2_000 * change.uuids.length,
     );
     return output.split('\n').filter(Boolean).map((line) => line.replace('\t', ': '));
   } catch (error) {
-    return [(error as { stderr?: string }).stderr?.trim() || (error as Error).message];
+    return [(error as Error).message];
   }
 }

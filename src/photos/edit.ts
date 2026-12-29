@@ -114,7 +114,7 @@ function requireInside(
   }
 }
 
-/** Where a brightness from 0 to 1 ends up. Every step keeps black black, white white and the order of tones. */
+/** Where a brightness from 0 to 1 ends up. Black stays black and tones keep their order; only lower exposure darkens white. */
 function toneCurve(brightness: number, { exposure, tone, highlights, contrast }: Settings): number {
   let v = Math.min(1, brightness * 2 ** (exposure / 2.2));
   v **= 1 / tone;

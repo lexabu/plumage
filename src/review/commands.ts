@@ -7,7 +7,7 @@
  */
 
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import sharp from 'sharp';
 
@@ -22,7 +22,10 @@ import { parseDescription } from '../photos/parse.ts';
 import { exportPhoto, readable } from '../photos/sheets.ts';
 import { compare } from './compare.ts';
 import { importEdit, selectedUuid } from './photos.ts';
-import { allReviews, appendLog, loadReview, logPath, reviewDir, saveReview, type Review } from './store.ts';
+import {
+  appendLog, approvalOf, claimApproval, claimEdit, confirmApproval, finishedEdits, importedEdits, loadReview, logPath, reviewDir, saveReview,
+  type EditFiles, type Review,
+} from './store.ts';
 
 const USAGE = `Usage
   plumage review start [uuid]              Begin with the photo selected in Photos
@@ -61,26 +64,25 @@ function requireReview(config: Config, uuid: string | undefined): Review {
 function exportTo(folder: string, uuid: string, version: 'original' | 'edited'): string {
   mkdirSync(folder, { recursive: true });
   const file = exportPhoto(uuid, folder, version);
-  if (!file) throw new Error('Photos did not export the photo. If it is in iCloud, check the connection and try again');
+  if (!file) throw new Error('Photos did not export the photo. Check that this app may control Photos (System Settings > Privacy & Security > Automation) and, if the photo is in iCloud, the connection');
   return readable(file, join(folder, `${uuid}.jpg`));
 }
+
+const birdIn = (photo: PhotoDetails): string => (photo.description && parseDescription(photo.description)?.commonName) || 'Unnamed bird';
 
 async function start(config: Config, given: string | undefined): Promise<void> {
   const uuid = given ?? selectedUuid();
   const photo = requireDetails(config, uuid);
   const dir = reviewDir(config.configDir, uuid);
-  const earlier = loadReview(config.configDir, uuid);
 
   const original = exportTo(join(dir, 'original'), uuid, 'original');
   const review: Review = {
     uuid,
     frame: photo.originalFilename ? frameName(photo.originalFilename) : uuid,
-    bird: (photo.description && parseDescription(photo.description)?.commonName) || 'Unnamed bird',
+    bird: birdIn(photo),
     albums: photo.albums,
     original,
     before: photo.editedAt === null ? original : exportTo(join(dir, 'before'), uuid, 'edited'),
-    edits: earlier?.edits ?? [],
-    imports: earlier?.imports ?? [],
   };
   saveReview(config.configDir, review);
 
@@ -108,20 +110,17 @@ async function edit(config: Config, uuid: string | undefined, argv: string[]): P
   if (positionals.length !== 1) throw new Error(USAGE);
   const settings = parseEdit(positionals[0], values);
 
-  const number = review.edits.length + 1;
-  const dir = reviewDir(config.configDir, review.uuid);
-  const file = join(dir, `edit-${number}.jpg`);
-  await editPhoto(review.original, file, settings);
-  const sheet = join(dir, `compare-${number}.jpg`);
-  await compare([{ file: review.before, label: `${review.bird}: in Photos now` }, { file, label: `Edit ${number}` }], sheet);
-  saveReview(config.configDir, { ...review, edits: [...review.edits, { file, settings }] });
-  console.log(`Edit ${number}: ${sheet}`);
+  const files = claimEdit(config.configDir, review.uuid, settings);
+  await editPhoto(review.original, files.photo, settings);
+  await compare([{ file: review.before, label: `${review.bird}: before` }, { file: files.photo, label: `Edit ${files.number}` }], files.compare);
+  console.log(`Edit ${files.number}: ${files.compare}`);
 }
 
-function editNumber(review: Review, value: string | undefined): number {
-  const number = Number(value);
-  if (!review.edits[number - 1]) throw new Error(`Pass --edit with a number from 1 to ${review.edits.length}`);
-  return number;
+function requireEdit(config: Config, review: Review, value: string | undefined): EditFiles {
+  const finished = finishedEdits(config.configDir, review.uuid);
+  const files = finished.find((f) => f.number === Number(value));
+  if (!files) throw new Error(`Pass --edit with one of the finished edits: ${finished.map((f) => f.number).join(', ') || 'none yet'}`);
+  return files;
 }
 
 function note(config: Config, uuid: string | undefined, argv: string[]): void {
@@ -129,7 +128,7 @@ function note(config: Config, uuid: string | undefined, argv: string[]): void {
   const review = requireReview(config, uuid);
   const text = positionals.join(' ').trim();
   if (!text) throw new Error(USAGE);
-  appendLog(config.configDir, { ...about(review), kind: 'feedback', edit: values.edit === undefined ? null : editNumber(review, values.edit), text });
+  appendLog(config.configDir, { ...about(review), kind: 'feedback', edit: values.edit === undefined ? null : requireEdit(config, review, values.edit).number, text });
   console.log(`Saved to ${logPath(config.configDir)}`);
 }
 
@@ -156,42 +155,54 @@ async function waitForPhoto(config: Config, uuid: string): Promise<PhotoDetails 
 
 async function approve(config: Config, uuid: string | undefined, argv: string[]): Promise<void> {
   const { values } = parseArgs({ args: argv, options: { edit: { type: 'string' } }, allowPositionals: false });
-  const review = requireReview(config, uuid);
-  const number = editNumber(review, values.edit);
-  const done = review.imports.find((i) => i.edit === number);
-  if (done) throw new Error(`Edit ${number} is already in Photos, as ${done.uuid}`);
+  const started = requireReview(config, uuid);
+  const files = requireEdit(config, started, values.edit);
+  const before = requireDetails(config, started.uuid);
+  // The name may have been corrected since the review began.
+  const review = { ...started, bird: birdIn(before) };
 
-  const before = requireDetails(config, review.uuid);
   // Photos keeps the file name, so give the copy one that says what it is.
-  const file = join(dirname(review.edits[number - 1]!.file), 'approved', `${`${review.bird} - ${review.frame} - edit ${number}`.replace(/[/:\\]/g, '-')}.jpg`);
-  mkdirSync(dirname(file), { recursive: true });
-  copyFileSync(review.edits[number - 1]!.file, file);
-  const copy = importEdit(file, review.uuid);
-  // Saved before the checks, so a failed check cannot lead to a second import.
-  saveReview(config.configDir, { ...review, imports: [...review.imports, { edit: number, uuid: copy.uuid }] });
-  appendLog(config.configDir, { ...about(review), kind: 'approved', edit: number, copy: copy.uuid });
+  const name = `${review.bird} - ${review.frame} - edit ${files.number}.jpg`.replace(/[/:\\]/g, '-');
+  if (!claimApproval(files, name)) {
+    const earlier = approvalOf(files);
+    if (earlier?.copy) throw new Error(`Edit ${files.number} is already in Photos, as ${earlier.copy}`);
+    throw new Error(unconfirmed(earlier?.name ?? name));
+  }
+  const older = importedEdits(config.configDir).filter((i) => i.review.uuid === review.uuid);
+  const named = join(dirname(files.photo), name);
+  copyFileSync(files.photo, named);
+  let copy;
+  try {
+    copy = importEdit(named, review.uuid);
+  } catch (error) {
+    throw new Error(`${(error as Error).message}\n${unconfirmed(name)}`, { cause: error });
+  }
+  confirmApproval(files, name, copy.uuid);
+  appendLog(config.configDir, { ...about(review), kind: 'approved', edit: files.number, copy: copy.uuid });
 
   const added = await waitForPhoto(config, copy.uuid);
   const problems = [
     copy.problem,
-    !added && 'the new photo is not in the Photos database yet',
+    !added && 'the new photo is not in the Photos database yet, so the original could not be checked',
     added && !added.keywords.includes(EDITED_KEYWORD) && `the new photo has no "${EDITED_KEYWORD}" keyword`,
     added && added.takenAt !== before.takenAt && `the new photo is dated ${added.takenAt}, not ${before.takenAt}`,
     !isDeepStrictEqual(readDetails(config, review.uuid), before) && 'THE ORIGINAL CHANGED. Stop and look at it in Photos',
   ].filter((p) => typeof p === 'string');
 
-  console.log(`Added "${basename(file)}" to Photos as ${copy.uuid}`);
-  if (problems.length === 0) console.log(`Checked: date and keyword are right, and the original ${review.frame} did not change.`);
+  console.log(`Added "${name}" to Photos as ${copy.uuid}`);
+  if (problems.length === 0) {
+    console.log(`Checked: the copy has the right date and keyword. The original ${review.frame} has the same last edit, date, place, title, caption, keywords and albums.`);
+  }
   for (const problem of problems) console.error(`Problem: ${problem}`);
   if (problems.length > 0) process.exitCode = 1;
-  for (const older of review.imports) console.log(`Edit ${older.edit} is still in Photos too, as ${older.uuid}. Remove it yourself if you no longer want it.`);
+  for (const { files: { number }, copy: other } of older) console.log(`Edit ${number} is still in Photos too, as ${other}. Remove it yourself if you no longer want it.`);
 }
 
+const unconfirmed = (name: string): string =>
+  `Photos may already have this edit. Look for "${name}" in Imports. If it is not there, make the edit again and approve the new number`;
+
 function list(config: Config): void {
-  for (const review of allReviews(config.configDir)) {
-    const latest = review.imports.at(-1);
-    if (latest) console.log(`${review.bird} | ${review.frame} | ${review.edits[latest.edit - 1]!.file}`);
-  }
+  for (const { review, files } of importedEdits(config.configDir)) console.log(`${review.bird} | ${review.frame} | ${files.photo}`);
 }
 
 export async function reviewCommand(config: Config, argv: string[]): Promise<void> {

@@ -40,28 +40,43 @@ test('a corrected photo leaves its old album, and photos added by hand stay', ()
 
 const asset = (uuid: string, name = uuid): PhotoAsset => ({
   uuid, filename: `${uuid}.jpeg`, directory: '0', originalFilename: `${name}.JPG`, takenAt: '2026-08-23 08:00:00',
-  latitude: null, longitude: null, description: null, favorite: false,
+  createdAt: 0, latitude: null, longitude: null, description: null, favorite: false,
 });
 const listed = (picks: Map<string, Pick[]>) => [...picks].map(([name, group]) => [name, group.map((p) => p.uuid)]);
 const none = new Set<string>();
 
 test('picks are grouped by species, so two for one bird stand out', () => {
   const tagged = [photo('a', 'Osprey'), photo('b', 'Osprey'), photo('k', 'Killdeer')];
-  const { picks, untagged } = picksBySpecies([...'abkz'].map((u) => asset(u)), tagged, { picked: new Set(['a', 'b', 'z']), chosen: none, edited: none });
+  const { picks, untagged } = picksBySpecies([...'abkz'].map((u) => asset(u)), tagged, { picked: new Set(['a', 'b', 'z']), chosen: none, edited: none, originals: new Map() });
   assert.deepEqual(listed(picks), [['Osprey', ['a', 'b']]]);
   assert.deepEqual(untagged, ['z']);
 });
 
 test("the owner's own keyword outranks the standard one, bird by bird", () => {
   const tagged = [photo('a', 'Osprey'), photo('b', 'Osprey'), photo('k', 'Killdeer')];
-  const { picks } = picksBySpecies([...'abk'].map((u) => asset(u)), tagged, { picked: new Set(['a', 'k']), chosen: new Set(['b']), edited: none });
+  const { picks } = picksBySpecies([...'abk'].map((u) => asset(u)), tagged, { picked: new Set(['a', 'k']), chosen: new Set(['b']), edited: none, originals: new Map() });
   assert.deepEqual(listed(picks), [['Killdeer', ['k']], ['Osprey', ['b']]]);
 });
 
 test('a photo and its duplicate are one pick, and the edited one is listed', () => {
   const assets = [asset('a', 'DSC1'), asset('a-copy', 'DSC1'), asset('k', 'DSC2'), asset('k-copy', 'DSC2')];
   const both = new Set(assets.map((p) => p.uuid));
-  const { picks, untagged } = picksBySpecies(assets, [photo('a', 'Osprey'), photo('k', 'Killdeer')], { picked: none, chosen: both, edited: new Set(['a', 'k-copy']) });
+  const { picks, untagged } = picksBySpecies(assets, [photo('a', 'Osprey'), photo('k', 'Killdeer')], { picked: none, chosen: both, edited: new Set(['a', 'k-copy']), originals: new Map() });
   assert.deepEqual(listed(picks), [['Killdeer', ['k-copy']], ['Osprey', ['a']]]);
   assert.deepEqual(untagged, []);
+});
+
+test('a copy Plumage made has its own name and time, and still counts with its original', () => {
+  const assets = [asset('a', 'DSC1'), { ...asset('copy', 'Osprey - DSC1 - edit 1'), createdAt: 7 }, asset('old', 'DSC9')];
+  const marks = { picked: new Set(['old']), edited: new Set(['copy']), originals: new Map([['copy', 'a']]) };
+  for (const chosen of [['a', 'copy'], ['copy']]) {
+    const { picks, untagged } = picksBySpecies(assets, [photo('a', 'Osprey'), photo('old', 'Osprey')], { ...marks, chosen: new Set(chosen) });
+    assert.deepEqual([listed(picks), untagged], [[['Osprey', ['copy']]], []]);
+  }
+});
+
+test('two photos with one file name in the same second are still two', () => {
+  const assets = [asset('a', 'DSC1'), { ...asset('k', 'DSC1'), createdAt: 0.25 }];
+  const { picks } = picksBySpecies(assets, [photo('a', 'Osprey'), photo('k', 'Killdeer')], { picked: new Set(['a', 'k']), chosen: none, edited: none, originals: new Map() });
+  assert.deepEqual(listed(picks), [['Killdeer', ['k']], ['Osprey', ['a']]]);
 });

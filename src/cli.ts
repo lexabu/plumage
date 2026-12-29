@@ -17,6 +17,7 @@ import { fetchChecklist, recordChecklist } from './ebird/import.ts';
 import { editPhoto } from './photos/edit.ts';
 import { EDIT_OPTIONS, parseEdit } from './photos/edit-options.ts';
 import { reviewCommand } from './review/commands.ts';
+import { originalsOfCopies } from './review/store.ts';
 import { packCommand, postedCommand } from './ebird/upload-commands.ts';
 import { updateRegister } from './ebird/walks.ts';
 import type { PhotoRecord } from './db/types.ts';
@@ -732,7 +733,9 @@ function picksCommand(config: Config): void {
   withTaggedPhotos(config, (library, photos) => {
     const picked = pickedUuids(library);
     const chosen = config.pickKeyword ? library.withKeyword(config.pickKeyword) : new Set<string>();
-    const { picks, untagged } = picksBySpecies(library.select({}), photos, { picked, chosen, edited: library.withKeyword(EDITED_KEYWORD) });
+    const { picks, untagged } = picksBySpecies(library.select({}), photos, {
+      picked, chosen, edited: library.withKeyword(EDITED_KEYWORD), originals: originalsOfCopies(config.configDir),
+    });
     for (const [name, group] of picks) {
       for (const { originalFilename, uuid } of group) console.log(`${name} | ${originalFilename} | ${uuid}`);
     }

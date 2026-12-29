@@ -3,7 +3,8 @@
  * test's own small database. Any script it does not know is refused.
  *
  * `FAKE_SELECTION` is what is selected, one id per line. `FAKE_IMPORT` breaks an
- * import: `changes-original` also edits the original, `half` leaves the new photo bare.
+ * import: `changes-original` nudges the original's time, `half` leaves the new photo
+ * misdated, `no-reply` adds it and then fails, `killed` adds it and ends the command.
  */
 
 import childProcess from 'node:child_process';
@@ -33,8 +34,10 @@ childProcess.execFileSync = ((program: string, [, script = '', ...argv]: string[
     const db = new DatabaseSync(join(library, 'database', 'Photos.sqlite'));
     const { taken } = db.prepare('SELECT ZDATECREATED AS taken FROM ZASSET WHERE ZUUID = ?').get(source) as { taken: number };
     addPhoto(db, { uuid: COPY, file: 'copy.jpg', taken: mode === 'half' ? taken + 86_400 : taken, keywords: [keyword] });
-    if (mode === 'changes-original') db.prepare('UPDATE ZASSET SET ZADJUSTMENTTIMESTAMP = 5 WHERE ZUUID = ?').run(source);
+    if (mode === 'changes-original') db.prepare('UPDATE ZASSET SET ZDATECREATED = ZDATECREATED + 0.25 WHERE ZUUID = ?').run(source);
     db.close();
+    if (mode === 'no-reply') throw new Error('AppleEvent timed out');
+    if (mode === 'killed') process.exit(9);
     return mode === 'half' ? `${COPY}/L0/001\tCould not set the date` : `${COPY}/L0/001`;
   }
   throw new Error('Tests may not run this script');

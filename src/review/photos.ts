@@ -7,17 +7,8 @@
  * `import` just returned.
  */
 
-import { execFileSync } from 'node:child_process';
-
 import { EDITED_KEYWORD } from '../photos/albums.ts';
-
-function osascript(script: string, args: string[], timeout: number): string {
-  try {
-    return execFileSync('/usr/bin/osascript', ['-e', script, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout }).trim();
-  } catch (error) {
-    throw new Error(`Photos did not answer: ${(error as { stderr?: string }).stderr?.trim() || (error as Error).message}`, { cause: error });
-  }
-}
+import { osascript } from '../photos/osascript.ts';
 
 /** Photos writes an id as `<uuid>/L0/001`; the database holds the first part. */
 const uuidOf = (id: string): string => id.split('/')[0]!;
@@ -33,7 +24,7 @@ return found
 `;
 
 export function selectedUuid(): string {
-  const [id, ...others] = osascript(SELECTION, [], 60_000).split('\n').filter(Boolean);
+  const [id, ...others] = osascript(SELECTION, [], 60_000).trim().split('\n').filter(Boolean);
   if (!id) throw new Error('No photo is selected in Photos. Click one and run this again');
   if (others.length > 0) throw new Error(`${others.length + 1} photos are selected in Photos. Select only one`);
   return uuidOf(id);
@@ -64,12 +55,7 @@ end run
 
 /** Adds the edited file to Photos as a new photo. `problem` says what could not be set on it. */
 export function importEdit(file: string, originalUuid: string): { uuid: string; problem: string | null } {
-  let answer: string;
-  try {
-    answer = osascript(IMPORT, [file, originalUuid, EDITED_KEYWORD], 180_000);
-  } catch (error) {
-    throw new Error(`${(error as Error).message}\nThe photo may have been added anyway. Look in Imports before trying again`, { cause: error });
-  }
-  const [id = '', problem] = answer.split('\t');
+  const [id = '', problem] = osascript(IMPORT, [file, originalUuid, EDITED_KEYWORD], 180_000).trim().split('\t');
+  if (!id) throw new Error('Photos did not say which photo it added');
   return { uuid: uuidOf(id), problem: problem ?? null };
 }

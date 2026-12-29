@@ -140,7 +140,9 @@ camera original of the photo selected in Photos. `review edit` crops and adjusts
 that file and draws before and after side by side; run it again to try something
 else, always from the original. `review approve` adds the edit you name to
 Photos as a new photo with the original's date and the keyword `Edited Copy`,
-then checks that the original did not change. The new photo is a finished JPEG:
+then checks that the original's last edit, date, place, title, caption, keywords
+and albums did not change. If Photos never confirms an import, that edit is not
+tried again: the command says what to look for. The new photo is a finished JPEG:
 Photos' own sliders cannot reopen the edit, but its settings are kept in
 `work/review/`. It has no caption or location. `review note` and
 `review wrong-bird` save your words to `review-log.jsonl`, and `review list`

@@ -30,6 +30,8 @@ export interface PhotoAsset {
   originalFilename: string | null;
   /** Local capture time as ISO 8601 without zone conversion. */
   takenAt: string;
+  /** Capture time in Photos' own clock, to a fraction of a second. */
+  createdAt: number;
   latitude: number | null;
   longitude: number | null;
   /** Description field contents, or null when unset. */
@@ -40,6 +42,8 @@ export interface PhotoAsset {
 export interface PhotoDetails extends PhotoAsset {
   /** When it was last edited in Photos, in Photos' own clock; null when it never was. */
   editedAt: number | null;
+  title: string | null;
+  hidden: boolean;
   keywords: string[];
   albums: string[];
 }
@@ -50,6 +54,7 @@ interface AssetRow {
   directory: string | null;
   original_filename: string | null;
   taken_at: string | null;
+  created_at: number;
   latitude: number | null;
   longitude: number | null;
   description: string | null;
@@ -72,6 +77,7 @@ function toAsset(row: AssetRow): PhotoAsset {
     directory: row.directory,
     originalFilename: row.original_filename,
     takenAt: row.taken_at ?? '',
+    createdAt: row.created_at,
     latitude: hasGps ? row.latitude : null,
     longitude: hasGps ? row.longitude : null,
     description: row.description,
@@ -148,6 +154,7 @@ export class PhotosLibrary {
         A.ZDIRECTORY                   AS directory,
         AA.ZORIGINALFILENAME           AS original_filename,
         datetime(A.ZDATECREATED + ${APPLE_EPOCH_OFFSET}, 'unixepoch', 'localtime') AS taken_at,
+        A.ZDATECREATED                 AS created_at,
         A.ZLATITUDE                    AS latitude,
         A.ZLONGITUDE                   AS longitude,
         D.ZLONGDESCRIPTION             AS description,
@@ -364,16 +371,19 @@ export class PhotosLibrary {
     return new Set(rows.map((r) => r.uuid));
   }
 
-  /** One photo with everything the owner can change about it, or null when it is not in the library. */
+  /** One photo with its edit time, labels and albums, or null when it is not in the library. */
   details(uuid: string): PhotoDetails | null {
     const row = this.#db
       .prepare(`${this.#assetSelect()} WHERE A.ZUUID = ? AND A.ZTRASHEDSTATE = 0`)
       .get(uuid) as unknown as AssetRow | undefined;
     if (!row) return null;
 
-    const { editedAt } = this.#db
-      .prepare('SELECT ZADJUSTMENTTIMESTAMP AS editedAt FROM ZASSET WHERE ZUUID = ?')
-      .get(uuid) as unknown as { editedAt: number | null };
+    const { editedAt, title, hidden } = this.#db
+      .prepare(
+        `SELECT A.ZADJUSTMENTTIMESTAMP AS editedAt, AA.ZTITLE AS title, A.ZHIDDEN AS hidden
+         FROM ZASSET A LEFT JOIN ZADDITIONALASSETATTRIBUTES AA ON AA.ZASSET = A.Z_PK WHERE A.ZUUID = ?`,
+      )
+      .get(uuid) as unknown as { editedAt: number | null; title: string | null; hidden: number | null };
     const keywords = this.#keywordJoin();
     const albums = this.#albumJoin();
     if (!albums) throw new Error('Could not locate the album join table.');
@@ -381,6 +391,8 @@ export class PhotosLibrary {
     return {
       ...toAsset(row),
       editedAt,
+      title,
+      hidden: hidden === 1,
       keywords: titles(
         `SELECT K.ZTITLE AS title FROM ${keywords.table} J
          JOIN ZKEYWORD K ON K.Z_PK = J.${keywords.keywordCol}

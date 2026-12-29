@@ -65,7 +65,7 @@ test('a focus tile centers on the bird; missing originals are reported', async (
       directory: null,
       originalFilename: `${uuid}.JPG`,
       takenAt: '2020-01-01 09:00:00',
-      latitude: null,
+      createdAt: 0, latitude: null,
       longitude: null,
       description: null,
       favorite: false,
