@@ -62,12 +62,24 @@ export interface Pick {
 }
 
 /**
+ * Which photos are the same shot. A copy Plumage made belongs to the photo `originals`
+ * names. A duplicate made in Photos keeps its original's file name and exact capture time.
+ */
+export function shotsIn(assets: PhotoAsset[], originals: Map<string, string>): { originalOf: (photo: PhotoAsset) => PhotoAsset; shotOf: (photo: PhotoAsset) => string } {
+  const byUuid = new Map(assets.map((a) => [a.uuid, a]));
+  const originalOf = (photo: PhotoAsset) => byUuid.get(originals.get(photo.uuid) ?? photo.uuid) ?? photo;
+  const shotOf = (photo: PhotoAsset) => {
+    const { uuid, originalFilename, createdAt } = originalOf(photo);
+    return originalFilename ? `${originalFilename} ${createdAt}` : uuid;
+  };
+  return { originalOf, shotOf };
+}
+
+/**
  * The picks for each species. More than one means the owner still has to choose.
  *
  * A species with a photo in `chosen` ignores its other picks. When a photo and
  * its duplicate are equally picked they count once, and the edited one is listed.
- * `originals` names the photo behind each copy Plumage made. A duplicate made in
- * Photos keeps its original's file name and exact capture time instead.
  */
 export function picksBySpecies(
   assets: PhotoAsset[],
@@ -75,12 +87,7 @@ export function picksBySpecies(
   marks: { picked: Set<string>; chosen: Set<string>; edited: Set<string>; originals: Map<string, string> },
 ): { picks: Map<string, Pick[]>; untagged: string[] } {
   const speciesByUuid = new Map(tagged.map((p) => [p.uuid, speciesOnly(p.commonName)]));
-  const byUuid = new Map(assets.map((a) => [a.uuid, a]));
-  const originalOf = (photo: PhotoAsset) => byUuid.get(marks.originals.get(photo.uuid) ?? photo.uuid) ?? photo;
-  const shotOf = (photo: PhotoAsset) => {
-    const { uuid, originalFilename, createdAt } = originalOf(photo);
-    return originalFilename ? `${originalFilename} ${createdAt}` : uuid;
-  };
+  const { originalOf, shotOf } = shotsIn(assets, marks.originals);
   const shots = Map.groupBy(assets.filter((a) => marks.picked.has(a.uuid) || marks.chosen.has(a.uuid)), shotOf);
 
   const found: { species: string; pick: PhotoAsset; chosen: boolean }[] = [];

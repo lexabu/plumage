@@ -77,6 +77,7 @@ npm run plumage -- edit in.jpeg out.jpeg 0.5,0.4,0.3 --tone 1.2
 npm run plumage -- review start
 npm run plumage -- review edit <uuid> 0.5,0.4,0.3 --exposure 0.3 --warmth=-0.1
 npm run plumage -- review approve <uuid> --edit 1
+npm run plumage -- review progress
 
 # One Photos album per species, then see which photo you picked for each
 npm run plumage -- species-albums
@@ -152,6 +153,15 @@ Photos' own sliders cannot reopen the edit, but its settings are kept in
 `work/review/`. It has no caption or location. `review note` and
 `review wrong-bird` save your words to `review-log.jsonl`, and `review list`
 names each approved file. Nothing is ever deleted or reverted.
+
+`review progress` shows how many birds are done and which is next, so you can stop
+and go on at any time. A bird is done when one photo has your keyword and that
+photo has one edit, made by `review` or in Photos. The keyword can stay on the
+original. Pass `--keyword` once for each keyword to check, or set
+`PLUMAGE_PICK_KEYWORD`. `review export <folder> --keyword <word>` saves the
+finished photo of each bird as `<bird-name>.jpg`, without place, caption or
+camera data. It prints the original's file name and photo ID, and leaves out
+birds that are not done.
 
 | Adjustment | Range | Effect |
 |---|---|---|

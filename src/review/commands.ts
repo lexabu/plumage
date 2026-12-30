@@ -6,7 +6,7 @@
  * read, and `approve` checks afterwards that it did not change.
  */
 
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import sharp from 'sharp';
@@ -19,9 +19,9 @@ import { editPhoto } from '../photos/edit.ts';
 import { focusPoint } from '../photos/focus.ts';
 import { PhotosLibrary, type PhotoDetails } from '../photos/library.ts';
 import { parseDescription } from '../photos/parse.ts';
-import { exportPhoto, readable } from '../photos/sheets.ts';
 import { compare } from './compare.ts';
-import { importEdit, selectedUuid } from './photos.ts';
+import { exportTo, importEdit, selectedUuid } from './photos.ts';
+import { exportCommand, progressCommand } from './progress.ts';
 import {
   appendLog, approvalOf, claimApproval, claimEdit, confirmApproval, finishedEdits, importedEdits, loadReview, logPath, reviewDir, saveReview,
   type EditFiles, type Review,
@@ -35,6 +35,10 @@ const USAGE = `Usage
   plumage review wrong-bird <uuid> <right name>
   plumage review approve <uuid> --edit 2   Add that edit to Photos as a new photo
   plumage review list                      Approved edits and their files
+  plumage review progress [--keyword AA]...
+                                           Which birds are done, and which is next
+  plumage review export <folder> --keyword AA
+                                           Save the finished photo of each bird
 
 Adjustments: --straighten --exposure --contrast --tone --highlights --warmth --color --sharpness --aspect.
 Write a negative one with an equals sign: --warmth=-0.2`;
@@ -59,13 +63,6 @@ function requireReview(config: Config, uuid: string | undefined): Review {
   const review = loadReview(config.configDir, uuid);
   if (!review) throw new Error(`No review of ${uuid}. Run: plumage review start ${uuid}`);
   return review;
-}
-
-function exportTo(folder: string, uuid: string, version: 'original' | 'edited'): string {
-  mkdirSync(folder, { recursive: true });
-  const file = exportPhoto(uuid, folder, version);
-  if (!file) throw new Error('Photos did not export the photo. Check that this app may control Photos (System Settings > Privacy & Security > Automation) and, if the photo is in iCloud, the connection');
-  return readable(file, join(folder, `${uuid}.jpg`));
 }
 
 const birdIn = (photo: PhotoDetails): string => (photo.description && parseDescription(photo.description)?.commonName) || 'Unnamed bird';
@@ -220,6 +217,10 @@ export async function reviewCommand(config: Config, argv: string[]): Promise<voi
       return approve(config, uuid, rest);
     case 'list':
       return list(config);
+    case 'progress':
+      return progressCommand(config, argv.slice(1));
+    case 'export':
+      return exportCommand(config, argv.slice(1));
     default:
       throw new Error(USAGE);
   }
