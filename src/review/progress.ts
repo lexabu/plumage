@@ -51,7 +51,7 @@ export function standings(
   marks: { chosen: Set<string>; editedInPhotos: Set<string>; originals: Map<string, string> },
 ): Omit<Result, 'keyword'> {
   const speciesByUuid = new Map(tagged.map((p) => [p.uuid, speciesOnly(p.commonName)]));
-  const { originalOf, shotOf } = shotsIn(assets, marks.originals);
+  const { sourceOf, originalOf, shotOf } = shotsIn(assets, marks.originals);
 
   const found = new Map<string, { choices: Choice[]; edited: boolean }[]>();
   const unnamed: PhotoAsset[] = [];
@@ -67,7 +67,7 @@ export function standings(
     const editedInPhotos = (photo: PhotoAsset) => marks.editedInPhotos.has(photo.uuid);
     // An approved edit replaces the photo it was made from, which may be an approved edit too.
     const latest = (photo: PhotoAsset): PhotoAsset[] => {
-      const made = copies.filter((c) => marks.originals.get(c.uuid) === photo.uuid);
+      const made = copies.filter((c) => sourceOf(c) === photo);
       return made.length > 0 ? made.flatMap(latest) : [photo];
     };
     // What the keyword is on comes first, then what was made from it, then any other edit of the shot.

@@ -65,19 +65,28 @@ export interface Pick {
  * Which photos are the same shot. A copy Plumage made belongs to the photo `originals`
  * names. A duplicate made in Photos keeps its original's file name and exact capture time.
  */
-export function shotsIn(assets: PhotoAsset[], originals: Map<string, string>): { originalOf: (photo: PhotoAsset) => PhotoAsset; shotOf: (photo: PhotoAsset) => string } {
+export function shotsIn(assets: PhotoAsset[], originals: Map<string, string>): {
+  /** The photo a copy was made from, or the nearest one before it that was not deleted. */
+  sourceOf: (photo: PhotoAsset) => PhotoAsset | undefined;
+  /** The first photo in that chain. */
+  originalOf: (photo: PhotoAsset) => PhotoAsset;
+  shotOf: (photo: PhotoAsset) => string;
+} {
   const byUuid = new Map(assets.map((a) => [a.uuid, a]));
-  // A copy can itself have been reviewed, so follow it back to the first photo.
-  const originalOf = (photo: PhotoAsset) => {
-    let uuid = photo.uuid;
-    for (let source = originals.get(uuid); source !== undefined; source = originals.get(uuid)) uuid = source;
-    return byUuid.get(uuid) ?? photo;
+  const sourceOf = (photo: PhotoAsset): PhotoAsset | undefined => {
+    let uuid = originals.get(photo.uuid);
+    while (uuid !== undefined && !byUuid.has(uuid)) uuid = originals.get(uuid);
+    return uuid === undefined ? undefined : byUuid.get(uuid);
+  };
+  const originalOf = (photo: PhotoAsset): PhotoAsset => {
+    const source = sourceOf(photo);
+    return source ? originalOf(source) : photo;
   };
   const shotOf = (photo: PhotoAsset) => {
     const { uuid, originalFilename, createdAt } = originalOf(photo);
     return originalFilename ? `${originalFilename} ${createdAt}` : uuid;
   };
-  return { originalOf, shotOf };
+  return { sourceOf, originalOf, shotOf };
 }
 
 /**

@@ -59,6 +59,14 @@ test('an edit of an edit still belongs to its bird, and replaces the first', () 
   for (const chosen of [['a'], ['e1'], ['e2'], ['e1', 'e2']]) assert.deepEqual(osprey({ chosen, approved: ['e1'], again: ['e2'] }), ['done', 'e2']);
 });
 
+test('deleting an edit that was itself edited does not settle a choice', () => {
+  const marks = { chosen: new Set(['a']), editedInPhotos: new Set<string>(), originals: new Map([['e1', 'a'], ['e2', 'e1'], ['e3', 'a']]) };
+  for (const present of [['a', 'e1', 'e2', 'e3'], ['a', 'e2', 'e3']]) {
+    const { birds } = standings(present.map((u) => asset(u)), [photo('a', 'Osprey')], marks);
+    assert.deepEqual(birds.map((b) => [b.step, b.choices.map((c) => c.photo.uuid)]), [['several', ['e2', 'e3']]]);
+  }
+});
+
 test('a chosen photo with no bird name is reported', () => {
   const { birds, unnamed } = standings([asset('z')], [], { chosen: new Set(['z']), editedInPhotos: new Set(), originals: new Map() });
   assert.deepEqual([birds, unnamed.map((p) => p.uuid)], [[], ['z']]);

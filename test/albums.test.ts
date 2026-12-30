@@ -90,3 +90,9 @@ test("between two edits of one photo the owner's keyword decides, and a tie list
   assert.deepEqual(list([], ['edit1', 'edit2']), [['Osprey', ['edit1', 'edit2']]]);
   assert.deepEqual(list(['edit1'], ['a']), [['Osprey', ['a']]]);
 });
+
+test('when the original is gone, an edit counts with the nearest copy still there', () => {
+  const marks = { picked: none, chosen: new Set(['e2']), edited: new Set(['e1', 'e2']), originals: new Map([['e1', 'gone'], ['e2', 'e1']]) };
+  const { picks, untagged } = picksBySpecies([asset('e1'), asset('e2')], [photo('e1', 'Osprey')], marks);
+  assert.deepEqual([listed(picks), untagged], [[['Osprey', ['e2']]], []]);
+});
