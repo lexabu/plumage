@@ -356,6 +356,14 @@ export class PhotosLibrary {
     throw new Error('Could not locate the keyword join table.');
   }
 
+  /** Photos with an edit made in Photos itself. */
+  editedInPhotos(): Set<string> {
+    const rows = this.#db
+      .prepare('SELECT ZUUID AS uuid FROM ZASSET WHERE ZADJUSTMENTTIMESTAMP IS NOT NULL AND ZTRASHEDSTATE = 0')
+      .all() as unknown as { uuid: string }[];
+    return new Set(rows.map((r) => r.uuid));
+  }
+
   /** UUIDs of photos carrying a keyword. */
   withKeyword(keyword: string): Set<string> {
     const join = this.#keywordJoin();

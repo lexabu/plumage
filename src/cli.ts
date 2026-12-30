@@ -18,6 +18,7 @@ import { editPhoto } from './photos/edit.ts';
 import { EDIT_OPTIONS, parseEdit } from './photos/edit-options.ts';
 import { reviewCommand } from './review/commands.ts';
 import { originalsOfCopies } from './review/store.ts';
+import { withTaggedPhotos } from './photos/tagged.ts';
 import { packCommand, postedCommand } from './ebird/upload-commands.ts';
 import { updateRegister } from './ebird/walks.ts';
 import type { PhotoRecord } from './db/types.ts';
@@ -687,18 +688,6 @@ function statusCommand(config: Config): void {
     for (const { name, photos } of counts.slice(0, 10)) {
       console.log(`  ${String(photos).padStart(4)}  ${name}`);
     }
-  }
-}
-
-/** Tagged photos still in the library, with the library open to read albums and keywords. */
-function withTaggedPhotos<T>(config: Config, use: (library: PhotosLibrary, photos: PhotoRecord[], species: string[]) => T): T {
-  const library = PhotosLibrary.open(config.photosDatabase);
-  try {
-    const present = new Set(library.select({}).map((a) => a.uuid));
-    const { photos, species } = loadDatabase(config.databasePath);
-    return use(library, photos.filter((p) => present.has(p.uuid)), species.map((s) => s.commonName));
-  } finally {
-    library.close();
   }
 }
 

@@ -1,5 +1,5 @@
 /**
- * The two things a review asks of Photos: which photo is selected, and to
+ * What a review asks of Photos: which photo is selected, to export one, and to
  * import an approved edit as a new photo.
  *
  * Nothing here writes to a photo that was already in the library. The import
@@ -7,8 +7,12 @@
  * `import` just returned.
  */
 
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { EDITED_KEYWORD } from '../photos/albums.ts';
 import { osascript } from '../photos/osascript.ts';
+import { exportPhoto, readable } from '../photos/sheets.ts';
 
 /** Photos writes an id as `<uuid>/L0/001`; the database holds the first part. */
 const uuidOf = (id: string): string => id.split('/')[0]!;
@@ -58,4 +62,11 @@ export function importEdit(file: string, originalUuid: string): { uuid: string; 
   const [id = '', problem] = osascript(IMPORT, [file, originalUuid, EDITED_KEYWORD], 180_000).trim().split('\t');
   if (!id) throw new Error('Photos did not say which photo it added');
   return { uuid: uuidOf(id), problem: problem ?? null };
+}
+
+export function exportTo(folder: string, uuid: string, version: 'original' | 'edited'): string {
+  mkdirSync(folder, { recursive: true });
+  const file = exportPhoto(uuid, folder, version);
+  if (!file) throw new Error('Photos did not export the photo. Check that this app may control Photos (System Settings > Privacy & Security > Automation) and, if the photo is in iCloud, the connection');
+  return readable(file, join(folder, `${uuid}.jpg`));
 }
