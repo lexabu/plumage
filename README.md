@@ -11,6 +11,10 @@ recorded rather than against every bird in North America.
 
 macOS only — it reads the Photos library directly.
 
+[docs/vocabulary.md](docs/vocabulary.md) lists the words to use when asking an agent for a change.
+Keep it true in any PR that renames, adds
+or removes something it names.
+
 ## What it does
 
 - **Identifies** birds in your photos, using the day's eBird checklist as a
