@@ -67,7 +67,12 @@ export interface Pick {
  */
 export function shotsIn(assets: PhotoAsset[], originals: Map<string, string>): { originalOf: (photo: PhotoAsset) => PhotoAsset; shotOf: (photo: PhotoAsset) => string } {
   const byUuid = new Map(assets.map((a) => [a.uuid, a]));
-  const originalOf = (photo: PhotoAsset) => byUuid.get(originals.get(photo.uuid) ?? photo.uuid) ?? photo;
+  // A copy can itself have been reviewed, so follow it back to the first photo.
+  const originalOf = (photo: PhotoAsset) => {
+    let uuid = photo.uuid;
+    for (let source = originals.get(uuid); source !== undefined; source = originals.get(uuid)) uuid = source;
+    return byUuid.get(uuid) ?? photo;
+  };
   const shotOf = (photo: PhotoAsset) => {
     const { uuid, originalFilename, createdAt } = originalOf(photo);
     return originalFilename ? `${originalFilename} ${createdAt}` : uuid;

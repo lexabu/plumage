@@ -23,12 +23,13 @@ const asset = (uuid: string, name = uuid): PhotoAsset => ({
   createdAt: 0, latitude: null, longitude: null, description: null, favorite: false,
 });
 
-/** Osprey only: `a` and its Photos duplicate `dup`, another shot `b`, and two approved edits of `a`. */
-function osprey(marks: { chosen: string[]; edited?: string[]; approved?: string[] }): string[] {
-  const approved = marks.approved ?? [];
+/** Osprey only: `a` and its Photos duplicate `dup`, another shot `b`, approved edits of `a`, and of its first edit (`again`). */
+function osprey(marks: { chosen: string[]; edited?: string[]; approved?: string[]; again?: string[] }): string[] {
+  const again = marks.again ?? [];
+  const approved = [...(marks.approved ?? []), ...again];
   const assets = [asset('a', 'DSC1'), asset('dup', 'DSC1'), asset('b', 'DSC2'), ...approved.map((u) => asset(u, `Osprey - ${u}`))];
   const { birds } = standings(assets, [photo('a', 'Osprey'), photo('b', 'Osprey')], {
-    chosen: new Set(marks.chosen), editedInPhotos: new Set(marks.edited), originals: new Map(approved.map((u) => [u, 'a'])),
+    chosen: new Set(marks.chosen), editedInPhotos: new Set(marks.edited), originals: new Map(approved.map((u) => [u, again.includes(u) ? 'e1' : 'a'])),
   });
   return birds.flatMap(({ step, choices }) => [step, ...choices.map((c) => c.photo.uuid)]);
 }
@@ -45,12 +46,17 @@ test('an edit made in Photos counts, on the original or its duplicate', () => {
   assert.deepEqual(osprey({ chosen: ['a', 'dup'], edited: ['a'] }), ['done', 'a']);
   assert.deepEqual(osprey({ chosen: ['a'], edited: ['dup'] }), ['done', 'dup']);
   assert.deepEqual(osprey({ chosen: ['a'], edited: ['a'], approved: ['e1'] }), ['done', 'e1'], 'the approved edit is the newer one');
+  assert.deepEqual(osprey({ chosen: ['dup'], edited: ['dup'], approved: ['e1'] }), ['done', 'dup'], 'the keyword is on another edit');
 });
 
 test('two shots or two edits wait for the owner, and the keyword settles it', () => {
   assert.deepEqual(osprey({ chosen: ['a', 'b'] }), ['several', 'a', 'b']);
   assert.deepEqual(osprey({ chosen: ['a'], approved: ['e1', 'e2'] }), ['several', 'e1', 'e2']);
   assert.deepEqual(osprey({ chosen: ['a', 'e2'], approved: ['e1', 'e2'] }), ['done', 'e2']);
+});
+
+test('an edit of an edit still belongs to its bird, and replaces the first', () => {
+  for (const chosen of [['a'], ['e1'], ['e2'], ['e1', 'e2']]) assert.deepEqual(osprey({ chosen, approved: ['e1'], again: ['e2'] }), ['done', 'e2']);
 });
 
 test('a chosen photo with no bird name is reported', () => {
@@ -75,7 +81,7 @@ test('progress and export follow the keyword from the original to its approved e
 
     await plumage('rebuild-db');
     assert.match(await plumage('review', 'progress'), /AA: 0 of 2 birds done\n  To edit +Anna's Hummingbird \| DSC00001 \| A{8}[^]*To choose \(1\)  Verdin\nNext: Anna's Hummingbird\n/);
-    assert.match(await plumage('review', 'export', out), /^Left out, not finished: Anna's Hummingbird\n$/);
+    assert.match(await plumage('review', 'export', out), /^Left out, not finished:\n  To edit +Anna's Hummingbird[^]*To choose \(1\)  Verdin\n$/);
 
     await plumage('review', 'start', PHOTO);
     await plumage('review', 'edit', PHOTO, '0.5,0.5,0.4');
@@ -83,9 +89,13 @@ test('progress and export follow the keyword from the original to its approved e
     assert.match(await plumage('review', 'progress', '--keyword', 'AA', '--keyword', 'IG'), /AA: 1 of 2 birds done[^]*IG: 0 of 2 birds done[^]*Next: Anna's Hummingbird/);
     assert.match(await plumage('review', 'progress'), /Next: Verdin\n$/);
 
-    assert.equal(await plumage('review', 'export', out), `Anna's Hummingbird | DSC00001 | ${PHOTO} | ${join(out, 'annas-hummingbird.jpg')}\n`);
+    assert.equal(await plumage('review', 'export', out), `Anna's Hummingbird | DSC00001 | ${PHOTO} | ${join(out, 'annas-hummingbird.jpg')}\nLeft out, not finished:\n  To choose (1)  Verdin\n`);
     assert.deepEqual(readdirSync(out), ['annas-hummingbird.jpg']);
-    assert.equal((await sharp(join(out, 'annas-hummingbird.jpg')).metadata()).exif, undefined);
+    const { exif, icc } = await sharp(join(out, 'annas-hummingbird.jpg')).metadata();
+    assert.deepEqual([exif, icc], [undefined, undefined]);
+    const { channels } = await sharp(join(out, 'annas-hummingbird.jpg')).stats();
+    assert.ok(channels[1]!.mean > channels[0]!.mean, 'the approved copy is green; the photo in Photos is orange');
+    await assert.rejects(plumage('review', 'export', out), /is not empty/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

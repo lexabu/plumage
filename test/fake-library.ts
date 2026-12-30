@@ -8,7 +8,7 @@
  */
 
 import childProcess from 'node:child_process';
-import { copyFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -25,7 +25,8 @@ childProcess.execFileSync = ((program: string, [, script = '', ...argv]: string[
   if (program !== '/usr/bin/osascript') throw new Error(`Tests may not run ${program}`);
   if (script.includes('get selection')) return process.env['FAKE_SELECTION'] ?? '';
   if (script.includes('export {p}')) {
-    writeFileSync(join(argv[1]!, 'photo.jpeg'), script.includes('using originals') ? original : edited);
+    const imported = argv[0] === COPY ? readFileSync(join(library, 'imported.jpg')) : null;
+    writeFileSync(join(argv[1]!, 'photo.jpeg'), imported ?? (script.includes('using originals') ? original : edited));
     return '';
   }
   if (script.includes('import {edited}')) {

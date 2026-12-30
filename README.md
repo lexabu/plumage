@@ -160,8 +160,8 @@ photo has one edit, made by `review` or in Photos. The keyword can stay on the
 original. Pass `--keyword` once for each keyword to check, or set
 `PLUMAGE_PICK_KEYWORD`. `review export <folder> --keyword <word>` saves the
 finished photo of each bird as `<bird-name>.jpg`, without place, caption or
-camera data. It prints the original's file name and photo ID, and leaves out
-birds that are not done.
+camera data. The folder must be empty. It prints the original's file name and
+photo ID, and lists the birds it left out because they are not done.
 
 | Adjustment | Range | Effect |
 |---|---|---|
