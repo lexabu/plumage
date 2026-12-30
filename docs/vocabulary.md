@@ -12,8 +12,8 @@ each one in use.
   bird you're already sure of.
 - **Done means:** `apply --dry-run` lists the captions and coordinates you expect, then `apply` writes them with no
   failures. The reply lists any frame nobody could name.
-- **Example:** "Tag the album 'Spring walk' against checklist S000000000. Look at every frame, leave out any bird you
-  can't name, and show me the dry run before you write anything."
+- **Example:** "Tag the album 'Spring walk' against checklist [paste its link]. Look at every frame, leave out any bird
+  you can't name, and show me the dry run before you write anything."
 
 Words:
 
@@ -21,7 +21,8 @@ Words:
   "outing"
 - **checklist**: your eBird list for a walk. It gives the place and the candidate species. Give its address or its S
   number. You might say: "my eBird list"
-- **candidate species**: the birds on the day's checklist. They break ties and never outrank a mark you can see.
+- **candidate species**: the birds on all the checklists imported for that day, except Merlin lists, so
+  some can be from another walk. They break ties and never outrank a mark you can see.
 - **encounter**: frames taken close together, 60 seconds apart at most unless you set `--gap`. It can hold more than one
   species. You might say: "burst"; "the same bird"
 - **frame**: one photo, named by its file, such as DSC00010.
@@ -31,20 +32,20 @@ Words:
   "zoom in"
 - **field mark**: something visible that tells one species from another, such as a broken white eye ring.
 - **confidence**: high, medium or low, saved with each name. Say which level you want to check yourself.
-- **off the checklist**: a bird named in a photo but missing from that day's checklist. It's flagged for review.
+- **off the checklist**: a bird named in a photo but missing from that day's checklists. It's flagged for review.
 - **description**: the text Plumage writes on the photo: species, sex, place and notes. Photos shows it as the caption.
   You might say: "tag"; "caption"
 - **automatic identification**: Not here yet. Plumage makes the sheets and writes the names back; a person or an agent
   looks at the sheets in between.
-- **camera clock correction**: Not here yet. If the camera's clock was wrong, its photos match no checklist, so say how far
-  off it was. You might say: "the time is wrong on my camera"
+- **camera clock correction**: Not here yet. If the camera's clock was wrong, its photos can match no checklist, or the
+  wrong one, so say how far off it was. You might say: "the time is wrong on my camera"
 
 ## Put photos on an eBird checklist
 
 - **Put in the prompt:** the checklist, which frames or how many for each species, and whether you've already added some.
 - **Done means:** the photos show on the checklist's live page, and `posted` has recorded them.
-- **Example:** "Pack the best two photos of each species for S000000000, leave out what's already posted, and show me the
-  sheet. I'll add them to eBird myself."
+- **Example:** "Pick the best two photos of each species for checklist [paste its link], leave out what's already posted, then
+  pack those frames and show me the sheet. I'll add them to eBird myself."
 
 Words:
 
